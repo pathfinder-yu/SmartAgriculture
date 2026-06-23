@@ -1,5 +1,6 @@
 #include "app_tasks.h"
 
+#include "bsp_gpio.h"
 #include "bsp_lora.h"
 #include "cmsis_os.h"
 #include "lora_frame.h"
@@ -12,6 +13,10 @@
 #define APP_LORA_ACTUATOR_FAN_BIT (1u << 1)
 #define APP_LORA_ACTUATOR_LIGHT_BIT (1u << 2)
 
+#define APP_CONTROL_SOIL_HYSTERESIS_PCT 5u
+#define APP_CONTROL_TEMP_HYSTERESIS_C 2u
+#define APP_CONTROL_LIGHT_HYSTERESIS_LUX 50u
+
 static app_system_state_t g_app_state = {
     .threshold =
         {
@@ -22,6 +27,89 @@ static app_system_state_t g_app_state = {
 };
 
 static uint8_t g_lora_sequence;
+
+/**
+ * @brief 限制 8 位阈值加法结果。
+ *
+ * @param value 原始值。
+ * @param delta 增量。
+ * @param max 最大允许值。
+ * @return 饱和后的结果。
+ */
+static uint8_t app_u8_saturating_add(uint8_t value, uint8_t delta,
+                                     uint8_t max) {
+  if (delta > max) {
+    return max;
+  }
+
+  if (value > (uint8_t)(max - delta)) {
+    return max;
+  }
+
+  return (uint8_t)(value + delta);
+}
+
+/**
+ * @brief 限制 8 位阈值减法结果。
+ *
+ * @param value 原始值。
+ * @param delta 减量。
+ * @return 饱和后的结果。
+ */
+static uint8_t app_u8_saturating_sub(uint8_t value, uint8_t delta) {
+  if (value < delta) {
+    return 0u;
+  }
+
+  return (uint8_t)(value - delta);
+}
+
+/**
+ * @brief 限制 16 位阈值加法结果。
+ *
+ * @param value 原始值。
+ * @param delta 增量。
+ * @param max 最大允许值。
+ * @return 饱和后的结果。
+ */
+static uint16_t app_u16_saturating_add(uint16_t value, uint16_t delta,
+                                       uint16_t max) {
+  if (delta > max) {
+    return max;
+  }
+
+  if (value > (uint16_t)(max - delta)) {
+    return max;
+  }
+
+  return (uint16_t)(value + delta);
+}
+
+/**
+ * @brief 检查远程下发阈值是否在合理范围内。
+ *
+ * @param threshold 待检查阈值。
+ * @return 1 表示有效，0 表示无效。
+ */
+static uint8_t app_threshold_is_valid(const app_control_threshold_t *threshold) {
+  if (threshold == NULL) {
+    return 0u;
+  }
+
+  if (threshold->soil_dry_pct > 100u) {
+    return 0u;
+  }
+
+  if (threshold->temp_high_c > 80u) {
+    return 0u;
+  }
+
+  if (threshold->light_dark_lux > 20000u) {
+    return 0u;
+  }
+
+  return 1u;
+}
 
 /**
  * @brief 写入 16 位大端数据。
@@ -122,15 +210,24 @@ static app_status_t app_lora_send_sensor_report(void) {
  * @param frame 已通过 CRC 校验的 LoRa 帧。
  */
 static void app_lora_handle_threshold_frame(const lora_frame_t *frame) {
+  app_control_threshold_t new_threshold;
+
   if ((frame == NULL) || (frame->length != 4u)) {
     g_app_state.error_count++;
     return;
   }
 
-  g_app_state.threshold.soil_dry_pct = frame->payload[0];
-  g_app_state.threshold.temp_high_c = frame->payload[1];
-  g_app_state.threshold.light_dark_lux =
+  new_threshold.soil_dry_pct = frame->payload[0];
+  new_threshold.temp_high_c = frame->payload[1];
+  new_threshold.light_dark_lux =
       ((uint16_t)frame->payload[2] << 8) | frame->payload[3];
+
+  if (app_threshold_is_valid(&new_threshold) == 0u) {
+    g_app_state.error_count++;
+    return;
+  }
+
+  g_app_state.threshold = new_threshold;
 }
 
 /**
@@ -188,15 +285,59 @@ void app_sensor_task(void *argument) {
 }
 
 void app_control_task(void *argument) {
+  uint8_t soil_off_threshold;
+  uint8_t temp_off_threshold;
+  uint16_t light_off_threshold;
+
   (void)argument;
 
+  bsp_gpio_init_safe_state();
+
   for (;;) {
-    /*
-     * Next stage:
-     * - apply threshold + hysteresis rules
-     * - drive pump/fan/light only through BSP GPIO APIs
-     * - use safe defaults when sensor data is invalid
-     */
+    soil_off_threshold = app_u8_saturating_add(
+        g_app_state.threshold.soil_dry_pct, APP_CONTROL_SOIL_HYSTERESIS_PCT,
+        100u);
+    temp_off_threshold = app_u8_saturating_sub(
+        g_app_state.threshold.temp_high_c, APP_CONTROL_TEMP_HYSTERESIS_C);
+    light_off_threshold = app_u16_saturating_add(
+        g_app_state.threshold.light_dark_lux,
+        APP_CONTROL_LIGHT_HYSTERESIS_LUX, 65535u);
+
+    if ((g_app_state.sensor.valid_flags & APP_SENSOR_VALID_SOIL) == 0u) {
+      g_app_state.actuator.pump_on = 0u;
+    } else if ((g_app_state.sensor.soil_moisture_pct <
+                g_app_state.threshold.soil_dry_pct) &&
+               (g_app_state.sensor.soil_moisture_pct > 0u)) {
+      g_app_state.actuator.pump_on = 1u;
+    } else if (g_app_state.sensor.soil_moisture_pct > soil_off_threshold) {
+      g_app_state.actuator.pump_on = 0u;
+    }
+
+    if ((g_app_state.sensor.valid_flags & APP_SENSOR_VALID_TEMPERATURE) == 0u) {
+      g_app_state.actuator.fan_on = 0u;
+    } else if (g_app_state.sensor.temperature_c >
+               g_app_state.threshold.temp_high_c) {
+      g_app_state.actuator.fan_on = 1u;
+    } else if (g_app_state.sensor.temperature_c < temp_off_threshold) {
+      g_app_state.actuator.fan_on = 0u;
+    }
+
+    if ((g_app_state.sensor.valid_flags & APP_SENSOR_VALID_LIGHT) == 0u) {
+      g_app_state.actuator.light_on = 0u;
+    } else if (g_app_state.sensor.light_lux <
+               g_app_state.threshold.light_dark_lux) {
+      g_app_state.actuator.light_on = 1u;
+    } else if (g_app_state.sensor.light_lux > light_off_threshold) {
+      g_app_state.actuator.light_on = 0u;
+    }
+
+    (void)bsp_gpio_output_write(BSP_GPIO_OUTPUT_PUMP,
+                                g_app_state.actuator.pump_on);
+    (void)bsp_gpio_output_write(BSP_GPIO_OUTPUT_FAN,
+                                g_app_state.actuator.fan_on);
+    (void)bsp_gpio_output_write(BSP_GPIO_OUTPUT_LIGHT,
+                                g_app_state.actuator.light_on);
+
     osDelay(200);
   }
 }
