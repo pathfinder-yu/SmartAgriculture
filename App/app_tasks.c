@@ -1,5 +1,6 @@
 #include "app_tasks.h"
 
+#include "bsp_adc.h"
 #include "bsp_gpio.h"
 #include "bsp_lora.h"
 #include "cmsis_os.h"
@@ -17,6 +18,10 @@
 #define APP_CONTROL_TEMP_HYSTERESIS_C 2u
 #define APP_CONTROL_LIGHT_HYSTERESIS_LUX 50u
 
+#define APP_SENSOR_ADC_TIMEOUT_MS 20u
+#define APP_SENSOR_SOIL_SAMPLE_COUNT 5u
+#define APP_SENSOR_ADC_MAX_VALUE 4095u
+
 static app_system_state_t g_app_state = {
     .threshold =
         {
@@ -27,6 +32,50 @@ static app_system_state_t g_app_state = {
 };
 
 static uint8_t g_lora_sequence;
+
+/**
+ * @brief 将土壤湿度 ADC 原始值转换为百分比。
+ *
+ * 当前按常见模块假设：ADC 值越大越干，ADC 值越小越湿。
+ *
+ * @param raw ADC 原始值。
+ * @return 土壤湿度百分比，范围 0~100。
+ */
+static uint8_t app_soil_raw_to_percent(uint16_t raw) {
+  uint32_t dry_pct;
+
+  if (raw > APP_SENSOR_ADC_MAX_VALUE) {
+    raw = APP_SENSOR_ADC_MAX_VALUE;
+  }
+
+  dry_pct = ((uint32_t)raw * 100u + (APP_SENSOR_ADC_MAX_VALUE / 2u)) /
+            APP_SENSOR_ADC_MAX_VALUE;
+
+  if (dry_pct > 100u) {
+    dry_pct = 100u;
+  }
+
+  return (uint8_t)(100u - dry_pct);
+}
+
+/**
+ * @brief 采集土壤湿度并更新系统状态。
+ */
+static void app_sensor_update_soil(void) {
+  uint16_t raw = 0u;
+  app_status_t status;
+
+  status = bsp_adc_read_average(BSP_ADC_CHANNEL_SOIL,
+                                APP_SENSOR_SOIL_SAMPLE_COUNT, &raw,
+                                APP_SENSOR_ADC_TIMEOUT_MS);
+  if (status == APP_STATUS_OK) {
+    g_app_state.sensor.soil_moisture_pct = app_soil_raw_to_percent(raw);
+    g_app_state.sensor.valid_flags |= APP_SENSOR_VALID_SOIL;
+  } else {
+    g_app_state.sensor.valid_flags &= (uint16_t)~APP_SENSOR_VALID_SOIL;
+    g_app_state.error_count++;
+  }
+}
 
 /**
  * @brief 限制 8 位阈值加法结果。
@@ -272,13 +321,12 @@ void app_display_task(void *argument) {
 void app_sensor_task(void *argument) {
   (void)argument;
 
+  if (bsp_adc_init() != APP_STATUS_OK) {
+    g_app_state.error_count++;
+  }
+
   for (;;) {
-    /*
-     * Next stage:
-     * - read DHT11, soil ADC, BH1750, and CCS811 through driver APIs
-     * - update valid_flags per sensor instead of trusting stale data
-     * - publish the latest snapshot for control/display/lora tasks
-     */
+    app_sensor_update_soil();
     g_app_state.sensor.timestamp_ms = osKernelGetTickCount();
     osDelay(1000);
   }
