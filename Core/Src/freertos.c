@@ -25,7 +25,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "app_tasks.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -68,10 +68,10 @@ const osThreadAttr_t ControlTask_attributes = {
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityAboveNormal,
 };
-/* Definitions for CommTask */
-osThreadId_t CommTaskHandle;
-const osThreadAttr_t CommTask_attributes = {
-  .name = "CommTask",
+/* Definitions for LoraTask */
+osThreadId_t LoraTaskHandle;
+const osThreadAttr_t LoraTask_attributes = {
+  .name = "LoraTask",
   .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
@@ -84,7 +84,7 @@ const osThreadAttr_t CommTask_attributes = {
 void StartDisplayTask(void *argument);
 void StartSensorTask(void *argument);
 void StartControlTask(void *argument);
-void StartCommTask(void *argument);
+void StartLoraTask(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -124,8 +124,8 @@ void MX_FREERTOS_Init(void) {
   /* creation of ControlTask */
   ControlTaskHandle = osThreadNew(StartControlTask, NULL, &ControlTask_attributes);
 
-  /* creation of CommTask */
-  CommTaskHandle = osThreadNew(StartCommTask, NULL, &CommTask_attributes);
+  /* creation of LoraTask */
+  LoraTaskHandle = osThreadNew(StartLoraTask, NULL, &LoraTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -191,22 +191,22 @@ void StartControlTask(void *argument)
   /* USER CODE END StartControlTask */
 }
 
-/* USER CODE BEGIN Header_StartCommTask */
+/* USER CODE BEGIN Header_StartLoraTask */
 /**
-* @brief Function implementing the CommTask thread.
+* @brief Function implementing the LoraTask thread.
 * @param argument: Not used
 * @retval None
 */
-/* USER CODE END Header_StartCommTask */
-void StartCommTask(void *argument)
+/* USER CODE END Header_StartLoraTask */
+void StartLoraTask(void *argument)
 {
-  /* USER CODE BEGIN StartCommTask */
+  /* USER CODE BEGIN StartLoraTask */
   /* Infinite loop */
   for(;;)
   {
     osDelay(1);
   }
-  /* USER CODE END StartCommTask */
+  /* USER CODE END StartLoraTask */
 }
 
 /* Private application code --------------------------------------------------*/

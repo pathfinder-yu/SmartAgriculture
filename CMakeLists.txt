@@ -44,12 +44,17 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user sources here
+    App/app_tasks.c
+    BSP/bsp_lora.c
+    BSP/bsp_gpio.c
+    BSP/bsp_time.c
+    Protocol/lora_frame.c
 )
 
-# Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined include paths
+    App
+    BSP
+    Protocol
 )
 
 # Add project symbols (macros)
