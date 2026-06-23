@@ -1,0 +1,16 @@
+build/
+cmake-build-*/
+.vscode/
+.settings/
+
+*.elf
+*.bin
+*.hex
+*.map
+*.o
+*.obj
+*.d
+
+*.tmp
+*.bak
+*~
