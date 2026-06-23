@@ -147,11 +147,7 @@ void MX_FREERTOS_Init(void) {
 void StartDisplayTask(void *argument)
 {
   /* USER CODE BEGIN StartDisplayTask */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
+  app_display_task(argument);
   /* USER CODE END StartDisplayTask */
 }
 
@@ -165,11 +161,7 @@ void StartDisplayTask(void *argument)
 void StartSensorTask(void *argument)
 {
   /* USER CODE BEGIN StartSensorTask */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
+  app_sensor_task(argument);
   /* USER CODE END StartSensorTask */
 }
 
@@ -183,11 +175,7 @@ void StartSensorTask(void *argument)
 void StartControlTask(void *argument)
 {
   /* USER CODE BEGIN StartControlTask */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
+  app_control_task(argument);
   /* USER CODE END StartControlTask */
 }
 
@@ -201,11 +189,7 @@ void StartControlTask(void *argument)
 void StartLoraTask(void *argument)
 {
   /* USER CODE BEGIN StartLoraTask */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
+  app_lora_task(argument);
   /* USER CODE END StartLoraTask */
 }
 
