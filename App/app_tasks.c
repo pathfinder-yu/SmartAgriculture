@@ -25,6 +25,8 @@
 #define APP_SENSOR_ADC_TIMEOUT_MS 20u
 #define APP_SENSOR_SOIL_SAMPLE_COUNT 5u
 #define APP_SENSOR_ADC_MAX_VALUE 4095u
+#define APP_SENSOR_CCS811_RETRY_INTERVAL_MS 5000u
+#define APP_SENSOR_CCS811_LORA_DIAG_ENABLE 0u
 
 static app_system_state_t g_app_state = {
     .threshold =
@@ -36,6 +38,8 @@ static app_system_state_t g_app_state = {
 };
 
 static uint8_t g_lora_sequence;
+static uint8_t g_ccs811_ready;
+static uint32_t g_ccs811_last_retry_tick;
 
 /**
  * @brief 采集 DHT11 温湿度并更新系统状态。
@@ -121,9 +125,27 @@ static void app_sensor_update_bh1750(void) {
 /**
  * @brief 采集 CCS811 空气质量数据并更新系统状态。
  */
-static void app_sensor_update_ccs811(void) {
+static void app_sensor_update_ccs811(uint32_t now_tick) {
   ccs811_data_t data;
   app_status_t status;
+
+  if (g_ccs811_ready == 0u) {
+    if ((now_tick - g_ccs811_last_retry_tick) <
+        APP_SENSOR_CCS811_RETRY_INTERVAL_MS) {
+      return;
+    }
+
+    g_ccs811_last_retry_tick = now_tick;
+    status = ccs811_init();
+    if (status != APP_STATUS_OK) {
+      g_app_state.sensor.valid_flags &=
+          (uint16_t) ~(APP_SENSOR_VALID_ECO2 | APP_SENSOR_VALID_TVOC);
+      g_app_state.error_count++;
+      return;
+    }
+
+    g_ccs811_ready = 1u;
+  }
 
   status = ccs811_read_data(&data);
   if (status == APP_STATUS_OK) {
@@ -134,8 +156,33 @@ static void app_sensor_update_ccs811(void) {
   } else if (status != APP_STATUS_NOT_READY) {
     g_app_state.sensor.valid_flags &=
         (uint16_t) ~(APP_SENSOR_VALID_ECO2 | APP_SENSOR_VALID_TVOC);
+    g_ccs811_ready = 0u;
     g_app_state.error_count++;
   }
+}
+
+/**
+ * @brief 将 CCS811 诊断信息临时映射到传感器字段。
+ *
+ * 仅在调试阶段使用：当 CCS811 数据无效时，LoRa 日志里的 eco2/tvoc
+ * 不再代表真实空气质量，而是用于定位初始化失败阶段。
+ */
+static void app_sensor_set_ccs811_diag_fields(void) {
+#if APP_SENSOR_CCS811_LORA_DIAG_ENABLE
+  ccs811_diag_t diag;
+
+  if ((g_app_state.sensor.valid_flags &
+       (APP_SENSOR_VALID_ECO2 | APP_SENSOR_VALID_TVOC)) !=
+      (APP_SENSOR_VALID_ECO2 | APP_SENSOR_VALID_TVOC)) {
+    if (ccs811_get_diag(&diag) == APP_STATUS_OK) {
+      g_app_state.sensor.eco2_ppm =
+          (uint16_t)(((uint16_t)diag.stage << 8u) |
+                     ((uint16_t)diag.status & 0xFFu));
+      g_app_state.sensor.tvoc_ppb =
+          (uint16_t)(((uint16_t)diag.hw_id << 8u) | diag.status_reg);
+    }
+  }
+#endif
 }
 
 /**
@@ -380,6 +427,8 @@ void app_display_task(void *argument) {
 }
 
 void app_sensor_task(void *argument) {
+  uint32_t now_tick;
+
   (void)argument;
 
   if (bsp_time_init() != APP_STATUS_OK) {
@@ -400,14 +449,20 @@ void app_sensor_task(void *argument) {
 
   if (ccs811_init() != APP_STATUS_OK) {
     g_app_state.error_count++;
+    g_ccs811_ready = 0u;
+    g_ccs811_last_retry_tick = osKernelGetTickCount();
+  } else {
+    g_ccs811_ready = 1u;
   }
 
   for (;;) {
+    now_tick = osKernelGetTickCount();
     app_sensor_update_dht11();
     app_sensor_update_soil();
     app_sensor_update_bh1750();
-    app_sensor_update_ccs811();
-    g_app_state.sensor.timestamp_ms = osKernelGetTickCount();
+    app_sensor_update_ccs811(now_tick);
+    app_sensor_set_ccs811_diag_fields();
+    g_app_state.sensor.timestamp_ms = now_tick;
     osDelay(1000);
   }
 }
