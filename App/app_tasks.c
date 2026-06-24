@@ -10,6 +10,7 @@
 #include "dht11.h"
 #include "lora_frame.h"
 #include "st7735.h"
+#include "usart.h"
 
 #define APP_LORA_REPORT_INTERVAL_MS 2000u
 #define APP_LORA_SEND_TIMEOUT_MS 100u
@@ -38,6 +39,8 @@
 #define APP_DISPLAY_LINE_HEIGHT 12u
 #define APP_DISPLAY_VALUE_X 54u
 #define APP_DISPLAY_VALUE_W (ST7735_WIDTH - APP_DISPLAY_VALUE_X)
+#define APP_DEBUG_UART_TIMEOUT_MS 10u
+#define APP_DEBUG_MAX_TEXT_LEN 96u
 
 /**
  * @brief LCD 页面缓存。
@@ -69,6 +72,59 @@ static app_system_state_t g_app_state = {
 static uint8_t g_lora_sequence;
 static uint8_t g_ccs811_ready;
 static uint32_t g_ccs811_last_retry_tick;
+
+/**
+ * @brief 通过 USART1 输出短文本。
+ *
+ * 仅用于关键阶段调试，避免引入日志任务、互斥锁或大量阻塞输出。
+ *
+ * @param text 待输出字符串。
+ */
+static void app_debug_uart1_write(const char *text) {
+  uint16_t len = 0u;
+
+  if (text == NULL) {
+    return;
+  }
+
+  while ((len < APP_DEBUG_MAX_TEXT_LEN) && (text[len] != '\0')) {
+    len++;
+  }
+
+  if (len > 0u) {
+    (void)HAL_UART_Transmit(&huart1, (uint8_t *)text, len,
+                            APP_DEBUG_UART_TIMEOUT_MS);
+  }
+}
+
+/**
+ * @brief 输出阶段状态。
+ *
+ * @param text 阶段文本。
+ */
+static void app_debug_stage(const char *text) {
+  app_debug_uart1_write("[APP] ");
+  app_debug_uart1_write(text);
+  app_debug_uart1_write("\r\n");
+}
+
+/**
+ * @brief 输出初始化结果。
+ *
+ * @param tag 模块标签。
+ * @param status 初始化状态。
+ */
+static void app_debug_init_status(const char *tag, app_status_t status) {
+  app_debug_uart1_write("[INIT] ");
+  app_debug_uart1_write(tag);
+  if (status == APP_STATUS_OK) {
+    app_debug_uart1_write(" OK\r\n");
+  } else {
+    app_debug_uart1_write(" FAIL ");
+    app_debug_uart1_write(app_status_to_string(status));
+    app_debug_uart1_write("\r\n");
+  }
+}
 
 /**
  * @brief 清除 LCD 数值区域。
@@ -366,10 +422,14 @@ static void app_sensor_update_ccs811(uint32_t now_tick) {
       g_app_state.sensor.valid_flags &=
           (uint16_t) ~(APP_SENSOR_VALID_ECO2 | APP_SENSOR_VALID_TVOC);
       g_app_state.error_count++;
+      app_debug_uart1_write("[CCS811] retry FAIL ");
+      app_debug_uart1_write(app_status_to_string(status));
+      app_debug_uart1_write("\r\n");
       return;
     }
 
     g_ccs811_ready = 1u;
+    app_debug_stage("CCS811 retry OK");
   }
 
   status = ccs811_read_data(&data);
@@ -640,10 +700,15 @@ static void app_lora_dispatch_frame(const lora_frame_t *frame) {
 void app_display_task(void *argument) {
   app_display_cache_t display_cache = {0};
   uint8_t display_ready = 0u;
+  app_status_t status;
 
   (void)argument;
 
-  if (st7735_init() != APP_STATUS_OK) {
+  app_debug_stage("DisplayTask start");
+
+  status = st7735_init();
+  app_debug_init_status("lcd", status);
+  if (status != APP_STATUS_OK) {
     g_app_state.error_count++;
   } else {
     app_display_draw_static_page();
@@ -660,26 +725,39 @@ void app_display_task(void *argument) {
 
 void app_sensor_task(void *argument) {
   uint32_t now_tick;
+  app_status_t status;
 
   (void)argument;
 
-  if (bsp_time_init() != APP_STATUS_OK) {
+  app_debug_stage("SensorTask start");
+
+  status = bsp_time_init();
+  app_debug_init_status("time", status);
+  if (status != APP_STATUS_OK) {
     g_app_state.error_count++;
   }
 
-  if (bsp_adc_init() != APP_STATUS_OK) {
+  status = bsp_adc_init();
+  app_debug_init_status("adc", status);
+  if (status != APP_STATUS_OK) {
     g_app_state.error_count++;
   }
 
-  if (dht11_init() != APP_STATUS_OK) {
+  status = dht11_init();
+  app_debug_init_status("dht11", status);
+  if (status != APP_STATUS_OK) {
     g_app_state.error_count++;
   }
 
-  if (bh1750_init() != APP_STATUS_OK) {
+  status = bh1750_init();
+  app_debug_init_status("bh1750", status);
+  if (status != APP_STATUS_OK) {
     g_app_state.error_count++;
   }
 
-  if (ccs811_init() != APP_STATUS_OK) {
+  status = ccs811_init();
+  app_debug_init_status("ccs811", status);
+  if (status != APP_STATUS_OK) {
     g_app_state.error_count++;
     g_ccs811_ready = 0u;
     g_ccs811_last_retry_tick = osKernelGetTickCount();
@@ -705,6 +783,8 @@ void app_control_task(void *argument) {
   uint16_t light_off_threshold;
 
   (void)argument;
+
+  app_debug_stage("ControlTask start");
 
   bsp_gpio_init_safe_state();
 
@@ -765,11 +845,16 @@ void app_lora_task(void *argument) {
 
   (void)argument;
 
+  app_debug_stage("LoraTask start");
+
   lora_frame_parser_init(&parser);
   last_report_tick = osKernelGetTickCount();
 
   if (bsp_lora_init() != APP_STATUS_OK) {
     g_app_state.error_count++;
+    app_debug_stage("LoRa init FAIL");
+  } else {
+    app_debug_stage("LoRa init OK");
   }
 
   for (;;) {
