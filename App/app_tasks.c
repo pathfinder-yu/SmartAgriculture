@@ -98,6 +98,40 @@ static void app_debug_uart1_write(const char *text) {
 }
 
 /**
+ * @brief 通过 USART1 输出无符号整数。
+ *
+ * @param value 待输出数值。
+ */
+static void app_debug_uart1_write_u32(uint32_t value) {
+  char buffer[11];
+  uint8_t pos = sizeof(buffer);
+
+  buffer[--pos] = '\0';
+  do {
+    buffer[--pos] = (char)('0' + (value % 10u));
+    value /= 10u;
+  } while ((value > 0u) && (pos > 0u));
+
+  app_debug_uart1_write(&buffer[pos]);
+}
+
+/**
+ * @brief 通过 USART1 输出 8 位十六进制数。
+ *
+ * @param value 待输出数值。
+ */
+static void app_debug_uart1_write_hex8(uint8_t value) {
+  static const char hex[] = "0123456789ABCDEF";
+  char buffer[3];
+
+  buffer[0] = hex[(value >> 4u) & 0x0Fu];
+  buffer[1] = hex[value & 0x0Fu];
+  buffer[2] = '\0';
+
+  app_debug_uart1_write(buffer);
+}
+
+/**
  * @brief 输出阶段状态。
  *
  * @param text 阶段文本。
@@ -124,6 +158,56 @@ static void app_debug_init_status(const char *tag, app_status_t status) {
     app_debug_uart1_write(app_status_to_string(status));
     app_debug_uart1_write("\r\n");
   }
+}
+
+/**
+ * @brief 输出 LoRa 完整接收帧。
+ *
+ * @param frame 已通过 CRC 校验的 LoRa 帧。
+ */
+static void app_debug_lora_rx_frame(const lora_frame_t *frame) {
+  uint8_t i;
+
+  if (frame == NULL) {
+    return;
+  }
+
+  app_debug_uart1_write("[LORA RX] type=0x");
+  app_debug_uart1_write_hex8(frame->type);
+  app_debug_uart1_write(" seq=");
+  app_debug_uart1_write_u32(frame->sequence);
+  app_debug_uart1_write(" len=");
+  app_debug_uart1_write_u32(frame->length);
+  app_debug_uart1_write(" payload=");
+
+  for (i = 0u; i < frame->length; i++) {
+    app_debug_uart1_write_hex8(frame->payload[i]);
+    if (i < (uint8_t)(frame->length - 1u)) {
+      app_debug_uart1_write(" ");
+    }
+  }
+
+  app_debug_uart1_write("\r\n");
+}
+
+/**
+ * @brief 输出 LoRa 阈值更新结果。
+ *
+ * @param threshold 当前阈值。
+ */
+static void app_debug_lora_threshold_updated(
+    const app_control_threshold_t *threshold) {
+  if (threshold == NULL) {
+    return;
+  }
+
+  app_debug_uart1_write("[LORA SET] soil=");
+  app_debug_uart1_write_u32(threshold->soil_dry_pct);
+  app_debug_uart1_write(" temp=");
+  app_debug_uart1_write_u32(threshold->temp_high_c);
+  app_debug_uart1_write(" light=");
+  app_debug_uart1_write_u32(threshold->light_dark_lux);
+  app_debug_uart1_write("\r\n");
 }
 
 /**
@@ -656,6 +740,7 @@ static void app_lora_handle_threshold_frame(const lora_frame_t *frame) {
 
   if ((frame == NULL) || (frame->length != 4u)) {
     g_app_state.error_count++;
+    app_debug_stage("LoRa SET_THRESHOLD bad length");
     return;
   }
 
@@ -666,10 +751,12 @@ static void app_lora_handle_threshold_frame(const lora_frame_t *frame) {
 
   if (app_threshold_is_valid(&new_threshold) == 0u) {
     g_app_state.error_count++;
+    app_debug_stage("LoRa SET_THRESHOLD invalid value");
     return;
   }
 
   g_app_state.threshold = new_threshold;
+  app_debug_lora_threshold_updated(&g_app_state.threshold);
 }
 
 /**
@@ -682,17 +769,25 @@ static void app_lora_dispatch_frame(const lora_frame_t *frame) {
     return;
   }
 
+  app_debug_lora_rx_frame(frame);
+
   switch ((lora_msg_type_t)frame->type) {
   case LORA_MSG_SET_THRESHOLD:
     app_lora_handle_threshold_frame(frame);
     break;
 
   case LORA_MSG_GET_STATUS:
-    /* 后续在这里触发一次立即状态上报 */
+    if (app_lora_send_sensor_report() != APP_STATUS_OK) {
+      g_app_state.error_count++;
+      app_debug_stage("LoRa GET_STATUS report FAIL");
+    } else {
+      app_debug_stage("LoRa GET_STATUS report OK");
+    }
     break;
 
   default:
     g_app_state.error_count++;
+    app_debug_stage("LoRa unknown frame type");
     break;
   }
 }
