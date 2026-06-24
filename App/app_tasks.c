@@ -9,6 +9,7 @@
 #include "cmsis_os.h"
 #include "dht11.h"
 #include "lora_frame.h"
+#include "st7735.h"
 
 #define APP_LORA_REPORT_INTERVAL_MS 2000u
 #define APP_LORA_SEND_TIMEOUT_MS 100u
@@ -28,6 +29,34 @@
 #define APP_SENSOR_CCS811_RETRY_INTERVAL_MS 5000u
 #define APP_SENSOR_CCS811_LORA_DIAG_ENABLE 0u
 
+#define APP_DISPLAY_REFRESH_MS 1000u
+#define APP_DISPLAY_BG_COLOR ST7735_COLOR_BLACK
+#define APP_DISPLAY_FG_COLOR ST7735_COLOR_WHITE
+#define APP_DISPLAY_TITLE_COLOR ST7735_COLOR_CYAN
+#define APP_DISPLAY_OK_COLOR ST7735_COLOR_GREEN
+#define APP_DISPLAY_WARN_COLOR ST7735_COLOR_YELLOW
+#define APP_DISPLAY_LINE_HEIGHT 12u
+#define APP_DISPLAY_VALUE_X 54u
+#define APP_DISPLAY_VALUE_W (ST7735_WIDTH - APP_DISPLAY_VALUE_X)
+
+/**
+ * @brief LCD 页面缓存。
+ */
+typedef struct {
+  uint8_t initialized;       /**< 0 表示缓存尚未初始化。 */
+  uint8_t temperature_c;     /**< 上次显示的温度。 */
+  uint8_t humidity_pct;      /**< 上次显示的湿度。 */
+  uint8_t soil_pct;          /**< 上次显示的土壤湿度。 */
+  uint16_t light_lux;        /**< 上次显示的光照。 */
+  uint16_t eco2_ppm;         /**< 上次显示的 eCO2。 */
+  uint16_t tvoc_ppb;         /**< 上次显示的 TVOC。 */
+  uint16_t valid_flags;      /**< 上次显示的数据有效位。 */
+  uint8_t pump_on;           /**< 上次显示的水泵状态。 */
+  uint8_t fan_on;            /**< 上次显示的风扇状态。 */
+  uint8_t light_on;          /**< 上次显示的补光灯状态。 */
+  uint32_t error_count;      /**< 上次显示的错误计数。 */
+} app_display_cache_t;
+
 static app_system_state_t g_app_state = {
     .threshold =
         {
@@ -40,6 +69,202 @@ static app_system_state_t g_app_state = {
 static uint8_t g_lora_sequence;
 static uint8_t g_ccs811_ready;
 static uint32_t g_ccs811_last_retry_tick;
+
+/**
+ * @brief 清除 LCD 数值区域。
+ *
+ * @param y 行起始 Y 坐标。
+ */
+static void app_display_clear_value_area(uint16_t y) {
+  st7735_fill_rect(APP_DISPLAY_VALUE_X, y, APP_DISPLAY_VALUE_W,
+                   APP_DISPLAY_LINE_HEIGHT, APP_DISPLAY_BG_COLOR);
+}
+
+/**
+ * @brief 绘制传感器数值区域。
+ *
+ * @param y 行起始 Y 坐标。
+ * @param value 数值。
+ * @param valid 0 表示无效，非 0 表示有效。
+ * @param unit 单位字符串。
+ */
+static void app_display_draw_value(uint16_t y, uint32_t value, uint8_t valid,
+                                   const char *unit) {
+  app_display_clear_value_area(y);
+
+  if (valid != 0u) {
+    st7735_draw_u32(APP_DISPLAY_VALUE_X, y, value, APP_DISPLAY_OK_COLOR,
+                    APP_DISPLAY_BG_COLOR, 1u);
+    st7735_draw_string(92u, y, unit, APP_DISPLAY_FG_COLOR,
+                       APP_DISPLAY_BG_COLOR, 1u);
+  } else {
+    st7735_draw_string(APP_DISPLAY_VALUE_X, y, "--", APP_DISPLAY_WARN_COLOR,
+                       APP_DISPLAY_BG_COLOR, 1u);
+  }
+}
+
+/**
+ * @brief 绘制执行器状态区域。
+ *
+ * @param y 行起始 Y 坐标。
+ * @param on 0 表示关闭，非 0 表示打开。
+ */
+static void app_display_draw_switch(uint16_t y, uint8_t on) {
+  app_display_clear_value_area(y);
+  st7735_draw_string(APP_DISPLAY_VALUE_X, y, (on != 0u) ? "ON" : "OFF",
+                     (on != 0u) ? APP_DISPLAY_OK_COLOR : ST7735_COLOR_GRAY,
+                     APP_DISPLAY_BG_COLOR, 1u);
+}
+
+/**
+ * @brief 绘制 LCD 静态页面骨架。
+ */
+static void app_display_draw_static_page(void) {
+  uint16_t y = 22u;
+
+  st7735_clear(APP_DISPLAY_BG_COLOR);
+  st7735_fill_rect(0u, 0u, ST7735_WIDTH, 18u, ST7735_COLOR_DARK);
+  st7735_draw_string(4u, 3u, "AGRI MONITOR", APP_DISPLAY_TITLE_COLOR,
+                     ST7735_COLOR_DARK, 1u);
+
+  st7735_draw_string(4u, y, "TEMP", APP_DISPLAY_FG_COLOR,
+                     APP_DISPLAY_BG_COLOR, 1u);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  st7735_draw_string(4u, y, "HUM", APP_DISPLAY_FG_COLOR,
+                     APP_DISPLAY_BG_COLOR, 1u);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  st7735_draw_string(4u, y, "SOIL", APP_DISPLAY_FG_COLOR,
+                     APP_DISPLAY_BG_COLOR, 1u);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  st7735_draw_string(4u, y, "LIGHT", APP_DISPLAY_FG_COLOR,
+                     APP_DISPLAY_BG_COLOR, 1u);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  st7735_draw_string(4u, y, "ECO2", APP_DISPLAY_FG_COLOR,
+                     APP_DISPLAY_BG_COLOR, 1u);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  st7735_draw_string(4u, y, "TVOC", APP_DISPLAY_FG_COLOR,
+                     APP_DISPLAY_BG_COLOR, 1u);
+
+  y = 104u;
+  st7735_draw_string(4u, y, "PUMP", APP_DISPLAY_FG_COLOR,
+                     APP_DISPLAY_BG_COLOR, 1u);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  st7735_draw_string(4u, y, "FAN", APP_DISPLAY_FG_COLOR, APP_DISPLAY_BG_COLOR,
+                     1u);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  st7735_draw_string(4u, y, "LAMP", APP_DISPLAY_FG_COLOR,
+                     APP_DISPLAY_BG_COLOR, 1u);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  st7735_draw_string(4u, y, "ERR", APP_DISPLAY_FG_COLOR, APP_DISPLAY_BG_COLOR,
+                     1u);
+}
+
+/**
+ * @brief 需要时刷新数值区域。
+ *
+ * @param cache LCD 页面缓存。
+ * @param y 行起始 Y 坐标。
+ * @param value 当前值。
+ * @param last_value 上次显示值。
+ * @param valid 当前有效状态。
+ * @param last_valid 上次有效状态。
+ * @param unit 单位字符串。
+ */
+static void app_display_update_value_if_changed(
+    app_display_cache_t *cache, uint16_t y, uint32_t value,
+    uint32_t last_value, uint8_t valid, uint8_t last_valid, const char *unit) {
+  if ((cache->initialized == 0u) || (value != last_value) ||
+      (valid != last_valid)) {
+    app_display_draw_value(y, value, valid, unit);
+  }
+}
+
+/**
+ * @brief 需要时刷新开关状态区域。
+ *
+ * @param cache LCD 页面缓存。
+ * @param y 行起始 Y 坐标。
+ * @param on 当前状态。
+ * @param last_on 上次显示状态。
+ */
+static void app_display_update_switch_if_changed(app_display_cache_t *cache,
+                                                 uint16_t y, uint8_t on,
+                                                 uint8_t last_on) {
+  if ((cache->initialized == 0u) || (on != last_on)) {
+    app_display_draw_switch(y, on);
+  }
+}
+
+/**
+ * @brief 按变化刷新 LCD 状态页。
+ *
+ * @param cache LCD 页面缓存。
+ */
+static void app_display_update_status_page(app_display_cache_t *cache) {
+  uint16_t y = 22u;
+  uint16_t valid = g_app_state.sensor.valid_flags;
+  uint8_t temp_valid =
+      (uint8_t)((valid & APP_SENSOR_VALID_TEMPERATURE) != 0u);
+  uint8_t hum_valid = (uint8_t)((valid & APP_SENSOR_VALID_HUMIDITY) != 0u);
+  uint8_t soil_valid = (uint8_t)((valid & APP_SENSOR_VALID_SOIL) != 0u);
+  uint8_t light_valid = (uint8_t)((valid & APP_SENSOR_VALID_LIGHT) != 0u);
+  uint8_t eco2_valid = (uint8_t)((valid & APP_SENSOR_VALID_ECO2) != 0u);
+  uint8_t tvoc_valid = (uint8_t)((valid & APP_SENSOR_VALID_TVOC) != 0u);
+
+  app_display_update_value_if_changed(
+      cache, y, g_app_state.sensor.temperature_c, cache->temperature_c,
+      temp_valid,
+      (uint8_t)((cache->valid_flags & APP_SENSOR_VALID_TEMPERATURE) != 0u),
+      "C");
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  app_display_update_value_if_changed(
+      cache, y, g_app_state.sensor.humidity_pct, cache->humidity_pct,
+      hum_valid,
+      (uint8_t)((cache->valid_flags & APP_SENSOR_VALID_HUMIDITY) != 0u), "%");
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  app_display_update_value_if_changed(
+      cache, y, g_app_state.sensor.soil_moisture_pct, cache->soil_pct,
+      soil_valid,
+      (uint8_t)((cache->valid_flags & APP_SENSOR_VALID_SOIL) != 0u), "%");
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  app_display_update_value_if_changed(
+      cache, y, g_app_state.sensor.light_lux, cache->light_lux, light_valid,
+      (uint8_t)((cache->valid_flags & APP_SENSOR_VALID_LIGHT) != 0u), "LX");
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  app_display_update_value_if_changed(
+      cache, y, g_app_state.sensor.eco2_ppm, cache->eco2_ppm, eco2_valid,
+      (uint8_t)((cache->valid_flags & APP_SENSOR_VALID_ECO2) != 0u), "PPM");
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  app_display_update_value_if_changed(
+      cache, y, g_app_state.sensor.tvoc_ppb, cache->tvoc_ppb, tvoc_valid,
+      (uint8_t)((cache->valid_flags & APP_SENSOR_VALID_TVOC) != 0u), "PPB");
+
+  y = 104u;
+  app_display_update_switch_if_changed(cache, y, g_app_state.actuator.pump_on,
+                                       cache->pump_on);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  app_display_update_switch_if_changed(cache, y, g_app_state.actuator.fan_on,
+                                       cache->fan_on);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  app_display_update_switch_if_changed(cache, y, g_app_state.actuator.light_on,
+                                       cache->light_on);
+  y = (uint16_t)(y + APP_DISPLAY_LINE_HEIGHT);
+  app_display_update_value_if_changed(cache, y, g_app_state.error_count,
+                                      cache->error_count, 1u, 1u, "");
+
+  cache->temperature_c = g_app_state.sensor.temperature_c;
+  cache->humidity_pct = g_app_state.sensor.humidity_pct;
+  cache->soil_pct = g_app_state.sensor.soil_moisture_pct;
+  cache->light_lux = g_app_state.sensor.light_lux;
+  cache->eco2_ppm = g_app_state.sensor.eco2_ppm;
+  cache->tvoc_ppb = g_app_state.sensor.tvoc_ppb;
+  cache->valid_flags = valid;
+  cache->pump_on = g_app_state.actuator.pump_on;
+  cache->fan_on = g_app_state.actuator.fan_on;
+  cache->light_on = g_app_state.actuator.light_on;
+  cache->error_count = g_app_state.error_count;
+  cache->initialized = 1u;
+}
 
 /**
  * @brief 采集 DHT11 温湿度并更新系统状态。
@@ -413,16 +638,23 @@ static void app_lora_dispatch_frame(const lora_frame_t *frame) {
 }
 
 void app_display_task(void *argument) {
+  app_display_cache_t display_cache = {0};
+  uint8_t display_ready = 0u;
+
   (void)argument;
 
+  if (st7735_init() != APP_STATUS_OK) {
+    g_app_state.error_count++;
+  } else {
+    app_display_draw_static_page();
+    display_ready = 1u;
+  }
+
   for (;;) {
-    /*
-     * Next stage:
-     * - read a snapshot from the shared app state
-     * - refresh LCD page at a fixed low rate
-     * - scan keys and publish UI events
-     */
-    osDelay(300);
+    if (display_ready != 0u) {
+      app_display_update_status_page(&display_cache);
+    }
+    osDelay(APP_DISPLAY_REFRESH_MS);
   }
 }
 

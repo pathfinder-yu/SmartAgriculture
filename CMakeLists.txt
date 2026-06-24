@@ -46,6 +46,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     App/app_tasks.c
     BSP/bsp_adc.c
+    BSP/bsp_lcd.c
     BSP/bsp_lora.c
     BSP/bsp_gpio.c
     BSP/bsp_soft_i2c.c
@@ -53,6 +54,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Drivers_User/bh1750.c
     Drivers_User/ccs811.c
     Drivers_User/dht11.c
+    Drivers_User/st7735.c
     Protocol/lora_frame.c
 )
 
