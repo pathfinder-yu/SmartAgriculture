@@ -71,3 +71,10 @@ uint8_t bsp_gpio_key_is_pressed(bsp_gpio_key_t key) {
 
   return (HAL_GPIO_ReadPin(item->port, item->pin) == GPIO_PIN_RESET) ? 1u : 0u;
 }
+
+app_status_t bsp_gpio_ccs811_wake(uint8_t awake) {
+  GPIO_PinState state = (awake != 0u) ? GPIO_PIN_RESET : GPIO_PIN_SET;
+
+  HAL_GPIO_WritePin(CCS_WAKE_GPIO_Port, CCS_WAKE_Pin, state);
+  return APP_STATUS_OK;
+}

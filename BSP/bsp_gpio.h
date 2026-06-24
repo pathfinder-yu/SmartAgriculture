@@ -59,6 +59,16 @@ app_status_t bsp_gpio_output_write(bsp_gpio_output_t output, uint8_t on);
  */
 uint8_t bsp_gpio_key_is_pressed(bsp_gpio_key_t key);
 
+/**
+ * @brief 控制 CCS811 WAKE 引脚。
+ *
+ * CCS811 的 WAKE 为低电平有效，通信前拉低，空闲时可拉高降低功耗。
+ *
+ * @param awake 0 表示休眠/释放，非 0 表示唤醒。
+ * @return APP_STATUS_OK 表示设置成功。
+ */
+app_status_t bsp_gpio_ccs811_wake(uint8_t awake);
+
 #ifdef __cplusplus
 }
 #endif

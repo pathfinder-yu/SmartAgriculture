@@ -48,13 +48,18 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     BSP/bsp_adc.c
     BSP/bsp_lora.c
     BSP/bsp_gpio.c
+    BSP/bsp_soft_i2c.c
     BSP/bsp_time.c
+    Drivers_User/bh1750.c
+    Drivers_User/ccs811.c
+    Drivers_User/dht11.c
     Protocol/lora_frame.c
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     App
     BSP
+    Drivers_User
     Protocol
 )
 

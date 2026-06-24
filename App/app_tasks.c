@@ -3,7 +3,11 @@
 #include "bsp_adc.h"
 #include "bsp_gpio.h"
 #include "bsp_lora.h"
+#include "bsp_time.h"
+#include "bh1750.h"
+#include "ccs811.h"
 #include "cmsis_os.h"
+#include "dht11.h"
 #include "lora_frame.h"
 
 #define APP_LORA_REPORT_INTERVAL_MS 2000u
@@ -32,6 +36,26 @@ static app_system_state_t g_app_state = {
 };
 
 static uint8_t g_lora_sequence;
+
+/**
+ * @brief 采集 DHT11 温湿度并更新系统状态。
+ */
+static void app_sensor_update_dht11(void) {
+  dht11_data_t data;
+  app_status_t status;
+
+  status = dht11_read(&data);
+  if (status == APP_STATUS_OK) {
+    g_app_state.sensor.temperature_c = data.temperature_c;
+    g_app_state.sensor.humidity_pct = data.humidity_pct;
+    g_app_state.sensor.valid_flags |=
+        (APP_SENSOR_VALID_TEMPERATURE | APP_SENSOR_VALID_HUMIDITY);
+  } else {
+    g_app_state.sensor.valid_flags &=
+        (uint16_t) ~(APP_SENSOR_VALID_TEMPERATURE | APP_SENSOR_VALID_HUMIDITY);
+    g_app_state.error_count++;
+  }
+}
 
 /**
  * @brief 将土壤湿度 ADC 原始值转换为百分比。
@@ -73,6 +97,43 @@ static void app_sensor_update_soil(void) {
     g_app_state.sensor.valid_flags |= APP_SENSOR_VALID_SOIL;
   } else {
     g_app_state.sensor.valid_flags &= (uint16_t)~APP_SENSOR_VALID_SOIL;
+    g_app_state.error_count++;
+  }
+}
+
+/**
+ * @brief 采集 BH1750 光照强度并更新系统状态。
+ */
+static void app_sensor_update_bh1750(void) {
+  uint16_t lux = 0u;
+  app_status_t status;
+
+  status = bh1750_read_lux(&lux);
+  if (status == APP_STATUS_OK) {
+    g_app_state.sensor.light_lux = lux;
+    g_app_state.sensor.valid_flags |= APP_SENSOR_VALID_LIGHT;
+  } else {
+    g_app_state.sensor.valid_flags &= (uint16_t)~APP_SENSOR_VALID_LIGHT;
+    g_app_state.error_count++;
+  }
+}
+
+/**
+ * @brief 采集 CCS811 空气质量数据并更新系统状态。
+ */
+static void app_sensor_update_ccs811(void) {
+  ccs811_data_t data;
+  app_status_t status;
+
+  status = ccs811_read_data(&data);
+  if (status == APP_STATUS_OK) {
+    g_app_state.sensor.eco2_ppm = data.eco2_ppm;
+    g_app_state.sensor.tvoc_ppb = data.tvoc_ppb;
+    g_app_state.sensor.valid_flags |=
+        (APP_SENSOR_VALID_ECO2 | APP_SENSOR_VALID_TVOC);
+  } else if (status != APP_STATUS_NOT_READY) {
+    g_app_state.sensor.valid_flags &=
+        (uint16_t) ~(APP_SENSOR_VALID_ECO2 | APP_SENSOR_VALID_TVOC);
     g_app_state.error_count++;
   }
 }
@@ -321,12 +382,31 @@ void app_display_task(void *argument) {
 void app_sensor_task(void *argument) {
   (void)argument;
 
+  if (bsp_time_init() != APP_STATUS_OK) {
+    g_app_state.error_count++;
+  }
+
   if (bsp_adc_init() != APP_STATUS_OK) {
     g_app_state.error_count++;
   }
 
+  if (dht11_init() != APP_STATUS_OK) {
+    g_app_state.error_count++;
+  }
+
+  if (bh1750_init() != APP_STATUS_OK) {
+    g_app_state.error_count++;
+  }
+
+  if (ccs811_init() != APP_STATUS_OK) {
+    g_app_state.error_count++;
+  }
+
   for (;;) {
+    app_sensor_update_dht11();
     app_sensor_update_soil();
+    app_sensor_update_bh1750();
+    app_sensor_update_ccs811();
     g_app_state.sensor.timestamp_ms = osKernelGetTickCount();
     osDelay(1000);
   }
