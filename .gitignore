@@ -1,8 +1,17 @@
 build/
 **/build/
+
 .vscode/
+**/.vscode/
+.devcontainer/
+**/.devcontainer/
 .settings/
+**/.settings/
+
 *.zip
+*.log
+*.tmp
+*.bak
 
 CMakeFiles/
 CMakeCache.txt
@@ -15,3 +24,7 @@ compile_commands.json
 *.hex
 *.map
 *.lst
+
+esp32s3_project/sdkconfig
+esp32s3_project/sdkconfig.old
+esp32s3_project/main/aliyun_iot_config.h
