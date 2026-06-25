@@ -1,16 +1,17 @@
 build/
-cmake-build-*/
+**/build/
 .vscode/
 .settings/
+*.zip
 
+CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+
+*.o
+*.obj
 *.elf
 *.bin
 *.hex
 *.map
-*.o
-*.obj
-*.d
-
-*.tmp
-*.bak
-*~
+*.lst

@@ -44,7 +44,11 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    App/app_tasks.c
+    App/app_context.c
+    App/app_control.c
+    App/app_display.c
+    App/app_lora.c
+    App/app_sensor.c
     BSP/bsp_adc.c
     BSP/bsp_lcd.c
     BSP/bsp_lora.c

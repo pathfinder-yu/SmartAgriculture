@@ -16,9 +16,9 @@ extern "C" {
 #define APP_SENSOR_VALID_TVOC (1u << 5)
 
 /* 默认控制阈值：上电后未收到远程配置时使用 */
-#define APP_DEFAULT_SOIL_DRY_THRESHOLD_PCT 30u
+#define APP_DEFAULT_SOIL_DRY_THRESHOLD_PCT 20u
 #define APP_DEFAULT_TEMP_HIGH_THRESHOLD_C 30u
-#define APP_DEFAULT_LIGHT_DARK_THRESHOLD_LUX 75u
+#define APP_DEFAULT_LIGHT_DARK_THRESHOLD_LUX 50u
 
 /* 传感器数据快照：由 SensorTask 周期更新，其他任务只使用这份统一数据模型 */
 typedef struct {

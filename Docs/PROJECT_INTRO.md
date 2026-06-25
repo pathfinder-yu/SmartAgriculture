@@ -21,7 +21,7 @@
 | RTOS      | FreeRTOS，CMSIS-RTOS v2 接口        | `Core/Src/freertos.c`                   |
 | HAL       | STM32F1 HAL，由 CubeMX 管理         | `Drivers/STM32F1xx_HAL_Driver/`         |
 | 构建      | CMake + Ninja + arm-none-eabi-gcc   | `CMakeLists.txt`, `CMakePresets.json` |
-| 调试串口  | USART1，输出关键阶段状态            | `App/app_tasks.c:165`                   |
+| 调试串口  | USART1，输出关键阶段状态            | `App/app_context.c:19`                  |
 | LoRa 串口 | USART2，DMA 接收 + 串口发送         | `BSP/bsp_lora.c`                        |
 
 推荐构建命令：
@@ -83,7 +83,7 @@ flowchart TD
 核心状态对象是 `g_app_state`：
 
 - 定义位置：`App/app_types.h:24`
-- 实例位置：`App/app_tasks.c:138`
+- 实例位置：`App/app_context.c:10`
 - 包含内容：传感器快照、当前控制阈值、执行器状态、累计错误计数。
 
 这种设计的好处是：显示、控制、通信都读同一份业务状态，避免每个任务维护一套互相不一致的数据。
@@ -94,10 +94,10 @@ flowchart TD
 
 | 任务        | 创建位置                    | 应用入口                                        | 周期                        | 职责                                     |
 | ----------- | --------------------------- | ----------------------------------------------- | --------------------------- | ---------------------------------------- |
-| DisplayTask | `Core/Src/freertos.c:119` | `App/app_tasks.c:1442` `app_display_task()` | 50ms 扫按键，状态页 1s 刷新 | LCD 显示、按键 UI、本地阈值修改          |
-| SensorTask  | `Core/Src/freertos.c:122` | `App/app_tasks.c:1506` `app_sensor_task()`  | 1000ms                      | 采集 DHT11、土壤 ADC、BH1750、CCS811     |
-| ControlTask | `Core/Src/freertos.c:125` | `App/app_tasks.c:1560` `app_control_task()` | 200ms                       | 根据传感器数据和阈值控制水泵/风扇/补光灯 |
-| LoraTask    | `Core/Src/freertos.c:128` | `App/app_tasks.c:1620` `app_lora_task()`    | 100ms 轮询，2s 上报         | LoRa 收发、协议解析、阈值下发、状态上报  |
+| DisplayTask | `Core/Src/freertos.c:119` | `App/app_display.c:776` `app_display_task()` | 50ms 扫按键，状态页 1s 刷新 | LCD 显示、按键 UI、本地阈值修改          |
+| SensorTask  | `Core/Src/freertos.c:122` | `App/app_sensor.c:169` `app_sensor_task()`   | 1000ms                      | 采集 DHT11、土壤 ADC、BH1750、CCS811     |
+| ControlTask | `Core/Src/freertos.c:125` | `App/app_control.c:11` `app_control_task()`  | 200ms                       | 根据传感器数据和阈值控制水泵/风扇/补光灯 |
+| LoraTask    | `Core/Src/freertos.c:128` | `App/app_lora.c:225` `app_lora_task()`       | 100ms 轮询，2s 上报         | LoRa 收发、协议解析、阈值下发、状态上报  |
 
 当前任务间通信采用共享状态 `g_app_state`。对于本项目体量和 8/16/32 位简单字段，这种方式资源占用低、实现直接。后续如果扩展为更严格工程，可加入互斥锁或消息队列保护跨任务读写。
 
@@ -109,7 +109,7 @@ flowchart TD
 | `app_control_threshold_t` | `App/app_types.h:36`       | 控制阈值，包含土壤干燥阈值、温度上限、光照下限                             |
 | `app_actuator_state_t`    | `App/app_types.h:43`       | 软件认为的执行器状态，便于显示和上报                                       |
 | `app_system_state_t`      | `App/app_types.h:50`       | 应用层统一状态模型                                                         |
-| `app_display_context_t`   | `App/app_tasks.c:132`      | LCD UI 页面、选中项、编辑模式、按键状态和显示缓存                          |
+| `app_display_context_t`   | `App/app_display.c:105`    | LCD UI 页面、选中项、编辑模式、按键状态和显示缓存                          |
 | `lora_frame_t`            | `Protocol/lora_frame.h:50` | LoRa 协议解析后的完整业务帧                                                |
 | `lora_frame_parser_t`     | `Protocol/lora_frame.h:61` | LoRa 逐字节解析状态机                                                      |
 
@@ -164,8 +164,8 @@ flowchart TD
 | DHT11 引脚定义  | `Core/Inc/main.h:92`                                |
 | DHT11 初始化    | `Drivers_User/dht11.c:128` `dht11_init()`         |
 | DHT11 读取      | `Drivers_User/dht11.c:139` `dht11_read()`         |
-| 应用层更新      | `App/app_tasks.c:514` `app_sensor_update_dht11()` |
-| SensorTask 调用 | `App/app_tasks.c:1506` `app_sensor_task()`        |
+| 应用层更新      | `App/app_sensor.c:23` `app_sensor_update_dht11()` |
+| SensorTask 调用 | `App/app_sensor.c:169` `app_sensor_task()`        |
 
 设计要点：
 
@@ -188,8 +188,8 @@ flowchart TD
 | ADC 初始化     | `Core/Src/adc.c`, `BSP/bsp_adc.c:7` `bsp_adc_init()` |
 | ADC 单次读取   | `BSP/bsp_adc.c:20` `bsp_adc_read_raw()`                |
 | ADC 平均读取   | `BSP/bsp_adc.c:49` `bsp_adc_read_average()`            |
-| 原始值转百分比 | `App/app_tasks.c:539` `app_soil_raw_to_percent()`      |
-| 应用层更新     | `App/app_tasks.c:559` `app_sensor_update_soil()`       |
+| 原始值转百分比 | `App/app_sensor.c:48` `app_soil_raw_to_percent()`      |
+| 应用层更新     | `App/app_sensor.c:68` `app_sensor_update_soil()`       |
 
 设计要点：
 
@@ -213,7 +213,7 @@ flowchart TD
 | 软件 I2C 读写     | `BSP/bsp_soft_i2c.c:249` `bsp_soft_i2c_write_read()` |
 | BH1750 初始化     | `Drivers_User/bh1750.c:27` `bh1750_init()`           |
 | BH1750 读 lux     | `Drivers_User/bh1750.c:43` `bh1750_read_lux()`       |
-| 应用层更新        | `App/app_tasks.c:578` `app_sensor_update_bh1750()`   |
+| 应用层更新        | `App/app_sensor.c:87` `app_sensor_update_bh1750()`    |
 
 设计要点：
 
@@ -238,8 +238,8 @@ flowchart TD
 | CCS811 初始化    | `Drivers_User/ccs811.c:144` `ccs811_init()`               |
 | CCS811 读取      | `Drivers_User/ccs811.c:211` `ccs811_read_data()`          |
 | CCS811 诊断      | `Drivers_User/ccs811.c:253` `ccs811_get_diag()`           |
-| 应用层更新与重试 | `App/app_tasks.c:595` `app_sensor_update_ccs811()`        |
-| 诊断映射开关     | `App/app_tasks.c:33` `APP_SENSOR_CCS811_LORA_DIAG_ENABLE` |
+| 应用层更新与重试 | `App/app_sensor.c:106` `app_sensor_update_ccs811()`        |
+| 诊断映射开关     | `App/app_sensor.c:15` `APP_SENSOR_CCS811_LORA_DIAG_ENABLE` |
 
 设计要点：
 
@@ -264,8 +264,8 @@ flowchart TD
 | 输出引脚映射 | `BSP/bsp_gpio.c:20`                                |
 | 安全输出状态 | `BSP/bsp_gpio.c:39` `bsp_gpio_init_safe_state()` |
 | 输出写入     | `BSP/bsp_gpio.c:47` `bsp_gpio_output_write()`    |
-| 控制任务     | `App/app_tasks.c:1560` `app_control_task()`      |
-| 回差配置     | `App/app_tasks.c:25`                               |
+| 控制任务     | `App/app_control.c:11` `app_control_task()`       |
+| 回差配置     | `App/app_control.c:7`                              |
 
 执行器引脚：
 
@@ -298,9 +298,9 @@ flowchart TD
 | ST7735 字符绘制     | `Drivers_User/st7735.c:292` `st7735_draw_string()`       |
 | ST7735 数字绘制     | `Drivers_User/st7735.c:315` `st7735_draw_u32()`          |
 | LCD BSP 写命令/数据 | `BSP/bsp_lcd.c:62`, `BSP/bsp_lcd.c:68`                   |
-| 状态页骨架          | `App/app_tasks.c:364` `app_display_draw_status_page()`   |
-| 状态页局部刷新      | `App/app_tasks.c:445` `app_display_update_status_page()` |
-| 显示任务主循环      | `App/app_tasks.c:1442` `app_display_task()`              |
+| 状态页骨架          | `App/app_display.c:187` `app_display_draw_status_page()` |
+| 状态页局部刷新      | `App/app_display.c:255` `app_display_update_status_page()` |
+| 显示任务主循环      | `App/app_display.c:776` `app_display_task()`             |
 
 设计要点：
 
@@ -330,14 +330,14 @@ flowchart TD
 | 按键通道枚举   | `BSP/bsp_gpio.h:27`                                            |
 | 按键引脚映射   | `BSP/bsp_gpio.c:28`                                            |
 | 按键读取       | `BSP/bsp_gpio.c:62` `bsp_gpio_key_is_pressed()`              |
-| UI 上下文      | `App/app_tasks.c:132` `app_display_context_t`                |
-| 阈值页骨架     | `App/app_tasks.c:852` `app_display_draw_threshold_page()`    |
-| 阈值行绘制     | `App/app_tasks.c:867` `app_display_draw_threshold_row()`     |
-| 阈值页刷新     | `App/app_tasks.c:927` `app_display_update_threshold_page()`  |
-| 按键扫描与长按 | `App/app_tasks.c:971` `app_key_scan_one()`                   |
-| 按键事件分发   | `App/app_tasks.c:1235` `app_display_handle_key_events()`     |
-| 保存阈值       | `App/app_tasks.c:1177` `app_display_save_threshold()`        |
-| 取消编辑       | `App/app_tasks.c:1200` `app_display_cancel_threshold_edit()` |
+| UI 上下文      | `App/app_display.c:105` `app_display_context_t`              |
+| 阈值页骨架     | `App/app_display.c:385` `app_display_draw_threshold_page()`  |
+| 阈值行绘制     | `App/app_display.c:395` `app_display_draw_threshold_row()`   |
+| 阈值页刷新     | `App/app_display.c:444` `app_display_update_threshold_page()` |
+| 按键扫描与长按 | `App/app_display.c:483` `app_key_scan_one()`                 |
+| 按键事件分发   | `App/app_display.c:724` `app_display_handle_key_events()`    |
+| 保存阈值       | `App/app_display.c:673` `app_display_save_threshold()`       |
+| 取消编辑       | `App/app_display.c:694` `app_display_cancel_threshold_edit()` |
 
 按键引脚：
 
@@ -353,15 +353,15 @@ flowchart TD
 
 | 阈值         | 范围        | 单次步进 | 代码位置               |
 | ------------ | ----------- | -------- | ---------------------- |
-| 土壤湿度阈值 | 0~100%      | 1%       | `App/app_tasks.c:57` |
-| 温度阈值     | 0~80C       | 1C       | `App/app_tasks.c:58` |
-| 光照阈值     | 0~20000 lux | 5 lux    | `App/app_tasks.c:59` |
+| 土壤湿度阈值 | 0~100%      | 1%       | `App/app_display.c:30` |
+| 温度阈值     | 0~80C       | 1C       | `App/app_display.c:31` |
+| 光照阈值     | 0~20000 lux | 5 lux    | `App/app_display.c:32` |
 
 长按策略：
 
-- 扫描周期：50ms，`App/app_tasks.c:35`
-- 长按启动：约 600ms，`App/app_tasks.c:38`
-- 连发间隔：约 150ms，`App/app_tasks.c:39`
+- 扫描周期：50ms，`App/app_display.c:10`
+- 长按启动：约 600ms，`App/app_display.c:13`
+- 连发间隔：约 150ms，`App/app_display.c:14`
 
 设计要点：
 
@@ -391,11 +391,11 @@ flowchart TD
 | 协议类型定义      | `Protocol/lora_frame.h:30`                                        |
 | 逐字节解析        | `Protocol/lora_frame.c:61` `lora_frame_parse_byte()`            |
 | 帧编码            | `Protocol/lora_frame.c:143` `lora_frame_encode()`               |
-| 上报 payload 打包 | `App/app_tasks.c:1322` `app_lora_build_sensor_report_payload()` |
-| 发送状态上报      | `App/app_tasks.c:1355` `app_lora_send_sensor_report()`          |
-| 处理阈值下发      | `App/app_tasks.c:1385` `app_lora_handle_threshold_frame()`      |
-| LoRa 帧分发       | `App/app_tasks.c:1414` `app_lora_dispatch_frame()`              |
-| LoRa 任务主循环   | `App/app_tasks.c:1620` `app_lora_task()`                        |
+| 上报 payload 打包 | `App/app_lora.c:105` `app_lora_build_sensor_report_payload()` |
+| 发送状态上报      | `App/app_lora.c:138` `app_lora_send_sensor_report()`          |
+| 处理阈值下发      | `App/app_lora.c:168` `app_lora_handle_threshold_frame()`      |
+| LoRa 帧分发       | `App/app_lora.c:197` `app_lora_dispatch_frame()`              |
+| LoRa 任务主循环   | `App/app_lora.c:225` `app_lora_task()`                        |
 
 协议帧格式：
 
@@ -467,14 +467,14 @@ soil_pct, temp_c, light_lux_h, light_lux_l
 
 | 功能              | 代码位置                                                       |
 | ----------------- | -------------------------------------------------------------- |
-| UART1 短文本输出  | `App/app_tasks.c:165` `app_debug_uart1_write()`            |
-| 输出整数          | `App/app_tasks.c:187` `app_debug_uart1_write_u32()`        |
-| 输出十六进制      | `App/app_tasks.c:205` `app_debug_uart1_write_hex8()`       |
-| 阶段日志          | `App/app_tasks.c:221` `app_debug_stage()`                  |
-| 初始化结果日志    | `App/app_tasks.c:233` `app_debug_init_status()`            |
-| LoRa RX 日志      | `App/app_tasks.c:250` `app_debug_lora_rx_frame()`          |
-| LoRa 阈值更新日志 | `App/app_tasks.c:280` `app_debug_lora_threshold_updated()` |
-| UI 阈值保存日志   | `App/app_tasks.c:300` `app_debug_ui_threshold_saved()`     |
+| UART1 短文本输出  | `App/app_context.c:19` `app_debug_write()`                 |
+| 输出整数          | `App/app_context.c:36` `app_debug_write_u32()`             |
+| 输出十六进制      | `App/app_context.c:49` `app_debug_write_hex8()`            |
+| 阶段日志          | `App/app_context.c:60` `app_debug_stage()`                 |
+| 初始化结果日志    | `App/app_context.c:66` `app_debug_init_status()`           |
+| LoRa RX 日志      | `App/app_lora.c:25` `app_lora_debug_rx_frame()`            |
+| LoRa 阈值更新日志 | `App/app_lora.c:55` `app_lora_debug_threshold_updated()`   |
+| UI 阈值保存日志   | `App/app_display.c:124` `app_display_debug_threshold_saved()` |
 
 设计要点：
 
@@ -508,10 +508,10 @@ soil_pct, temp_c, light_lux_h, light_lux_l
 | 功能                 | 代码位置                                             |
 | -------------------- | ---------------------------------------------------- |
 | 错误码定义           | `App/app_error.h`                                  |
-| 阈值合法性检查       | `App/app_tasks.c:737` `app_threshold_is_valid()` |
-| 传感器错误处理       | `App/app_tasks.c:514`, `559`, `578`, `595`   |
-| LoRa 下发错误处理    | `App/app_tasks.c:1385`                             |
-| 控制任务无效数据保护 | `App/app_tasks.c:1560`                             |
+| 阈值合法性检查       | `App/app_context.c:119` `app_threshold_is_valid()` |
+| 传感器错误处理       | `App/app_sensor.c:23`, `68`, `87`, `106`           |
+| LoRa 下发错误处理    | `App/app_lora.c:168`                               |
+| 控制任务无效数据保护 | `App/app_control.c:11`                             |
 
 ## 9. 引脚表
 
@@ -550,7 +550,11 @@ soil_pct, temp_c, light_lux_h, light_lux_l
 业务源文件集中加入顶层 `CMakeLists.txt`：
 
 ```text
-App/app_tasks.c
+App/app_context.c
+App/app_control.c
+App/app_display.c
+App/app_lora.c
+App/app_sensor.c
 BSP/bsp_adc.c
 BSP/bsp_lcd.c
 BSP/bsp_lora.c
@@ -564,7 +568,7 @@ Drivers_User/st7735.c
 Protocol/lora_frame.c
 ```
 
-代码位置：`CMakeLists.txt:35`
+代码位置：`CMakeLists.txt:46`
 
 头文件目录：
 

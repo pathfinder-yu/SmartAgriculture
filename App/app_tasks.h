@@ -7,7 +7,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
+ 
 void app_display_task(void *argument);
 void app_sensor_task(void *argument);
 void app_control_task(void *argument);
