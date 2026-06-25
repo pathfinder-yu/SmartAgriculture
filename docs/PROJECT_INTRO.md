@@ -17,12 +17,12 @@
 
 | 项目      | 说明                                | 代码位置                                  |
 | --------- | ----------------------------------- | ----------------------------------------- |
-| MCU       | STM32F103C8Tx，64KB Flash，20KB RAM | `Agriculture.ioc`                       |
-| RTOS      | FreeRTOS，CMSIS-RTOS v2 接口        | `Core/Src/freertos.c`                   |
+| MCU       | STM32F103C8Tx，64KB Flash，20KB RAM | `stm32f103c8t6_projet/Agriculture.ioc`                       |
+| RTOS      | FreeRTOS，CMSIS-RTOS v2 接口        | `stm32f103c8t6_projet/Core/Src/freertos.c`                   |
 | HAL       | STM32F1 HAL，由 CubeMX 管理         | `Drivers/STM32F1xx_HAL_Driver/`         |
-| 构建      | CMake + Ninja + arm-none-eabi-gcc   | `CMakeLists.txt`, `CMakePresets.json` |
-| 调试串口  | USART1，输出关键阶段状态            | `App/app_context.c:19`                  |
-| LoRa 串口 | USART2，DMA 接收 + 串口发送         | `BSP/bsp_lora.c`                        |
+| 构建      | CMake + Ninja + arm-none-eabi-gcc   | `stm32f103c8t6_projet/CMakeLists.txt`, `stm32f103c8t6_projet/CMakePresets.json` |
+| 调试串口  | USART1，输出关键阶段状态            | `stm32f103c8t6_projet/App/app_context.c:19`                  |
+| LoRa 串口 | USART2，DMA 接收 + 串口发送         | `stm32f103c8t6_projet/BSP/bsp_lora.c`                        |
 
 推荐构建命令：
 
@@ -35,11 +35,11 @@ cmake --build --preset Debug
 
 ```text
 Re/
-├── App/                 # 应用层：任务、状态模型、错误码
-├── BSP/                 # 板级支持包：GPIO、ADC、LCD、LoRa、软件 I2C、时间基准
-├── Drivers_User/        # 用户驱动：DHT11、BH1750、CCS811、ST7735
-├── Protocol/            # 通信协议：LoRa 帧编解码与解析
-├── Core/                # CubeMX 生成代码：main、freertos、外设初始化
+├── stm32f103c8t6_projet/App/                 # 应用层：任务、状态模型、错误码
+├── stm32f103c8t6_projet/BSP/                 # 板级支持包：GPIO、ADC、LCD、LoRa、软件 I2C、时间基准
+├── stm32f103c8t6_projet/Drivers_User/        # 用户驱动：DHT11、BH1750、CCS811、ST7735
+├── stm32f103c8t6_projet/Protocol/            # 通信协议：LoRa 帧编解码与解析
+├── stm32f103c8t6_projet/Core/                # CubeMX 生成代码：main、freertos、外设初始化
 ├── Drivers/             # STM32 HAL/CMSIS
 ├── Middlewares/         # FreeRTOS
 ├── cmake/               # CMake 工具链和 CubeMX 子工程
@@ -48,11 +48,11 @@ Re/
 
 分层原则：
 
-- `Core/` 保持 CubeMX 管理，尽量只在 USER CODE 区域调用应用层入口。
-- `BSP/` 负责“这块板子的硬件怎么接”，例如哪个 GPIO 控制水泵。
-- `Drivers_User/` 负责“这个外设芯片怎么驱动”，例如 CCS811 的寄存器流程。
-- `Protocol/` 负责“字节流怎么变成业务帧”。
-- `App/` 负责“农业监控业务怎么运行”，包括采集、显示、控制和通信。
+- `stm32f103c8t6_projet/Core/` 保持 CubeMX 管理，尽量只在 USER CODE 区域调用应用层入口。
+- `stm32f103c8t6_projet/BSP/` 负责“这块板子的硬件怎么接”，例如哪个 GPIO 控制水泵。
+- `stm32f103c8t6_projet/Drivers_User/` 负责“这个外设芯片怎么驱动”，例如 CCS811 的寄存器流程。
+- `stm32f103c8t6_projet/Protocol/` 负责“字节流怎么变成业务帧”。
+- `stm32f103c8t6_projet/App/` 负责“农业监控业务怎么运行”，包括采集、显示、控制和通信。
 
 ## 4. 系统运行架构
 
@@ -82,8 +82,8 @@ flowchart TD
 
 核心状态对象是 `g_app_state`：
 
-- 定义位置：`App/app_types.h:24`
-- 实例位置：`App/app_context.c:10`
+- 定义位置：`stm32f103c8t6_projet/App/app_types.h:24`
+- 实例位置：`stm32f103c8t6_projet/App/app_context.c:10`
 - 包含内容：传感器快照、当前控制阈值、执行器状态、累计错误计数。
 
 这种设计的好处是：显示、控制、通信都读同一份业务状态，避免每个任务维护一套互相不一致的数据。
@@ -94,10 +94,10 @@ flowchart TD
 
 | 任务        | 创建位置                    | 应用入口                                        | 周期                        | 职责                                     |
 | ----------- | --------------------------- | ----------------------------------------------- | --------------------------- | ---------------------------------------- |
-| DisplayTask | `Core/Src/freertos.c:119` | `App/app_display.c:776` `app_display_task()` | 50ms 扫按键，状态页 1s 刷新 | LCD 显示、按键 UI、本地阈值修改          |
-| SensorTask  | `Core/Src/freertos.c:122` | `App/app_sensor.c:169` `app_sensor_task()`   | 1000ms                      | 采集 DHT11、土壤 ADC、BH1750、CCS811     |
-| ControlTask | `Core/Src/freertos.c:125` | `App/app_control.c:11` `app_control_task()`  | 200ms                       | 根据传感器数据和阈值控制水泵/风扇/补光灯 |
-| LoraTask    | `Core/Src/freertos.c:128` | `App/app_lora.c:225` `app_lora_task()`       | 100ms 轮询，2s 上报         | LoRa 收发、协议解析、阈值下发、状态上报  |
+| DisplayTask | `stm32f103c8t6_projet/Core/Src/freertos.c:119` | `stm32f103c8t6_projet/App/app_display.c:776` `app_display_task()` | 50ms 扫按键，状态页 1s 刷新 | LCD 显示、按键 UI、本地阈值修改          |
+| SensorTask  | `stm32f103c8t6_projet/Core/Src/freertos.c:122` | `stm32f103c8t6_projet/App/app_sensor.c:169` `app_sensor_task()`   | 1000ms                      | 采集 DHT11、土壤 ADC、BH1750、CCS811     |
+| ControlTask | `stm32f103c8t6_projet/Core/Src/freertos.c:125` | `stm32f103c8t6_projet/App/app_control.c:11` `app_control_task()`  | 200ms                       | 根据传感器数据和阈值控制水泵/风扇/补光灯 |
+| LoraTask    | `stm32f103c8t6_projet/Core/Src/freertos.c:128` | `stm32f103c8t6_projet/App/app_lora.c:225` `app_lora_task()`       | 100ms 轮询，2s 上报         | LoRa 收发、协议解析、阈值下发、状态上报  |
 
 当前任务间通信采用共享状态 `g_app_state`。对于本项目体量和 8/16/32 位简单字段，这种方式资源占用低、实现直接。后续如果扩展为更严格工程，可加入互斥锁或消息队列保护跨任务读写。
 
@@ -105,13 +105,13 @@ flowchart TD
 
 | 数据结构                    | 位置                         | 说明                                                                       |
 | --------------------------- | ---------------------------- | -------------------------------------------------------------------------- |
-| `app_sensor_data_t`       | `App/app_types.h:24`       | 传感器数据快照，包含温度、湿度、土壤湿度、光照、eCO2、TVOC、有效位和时间戳 |
-| `app_control_threshold_t` | `App/app_types.h:36`       | 控制阈值，包含土壤干燥阈值、温度上限、光照下限                             |
-| `app_actuator_state_t`    | `App/app_types.h:43`       | 软件认为的执行器状态，便于显示和上报                                       |
-| `app_system_state_t`      | `App/app_types.h:50`       | 应用层统一状态模型                                                         |
-| `app_display_context_t`   | `App/app_display.c:105`    | LCD UI 页面、选中项、编辑模式、按键状态和显示缓存                          |
-| `lora_frame_t`            | `Protocol/lora_frame.h:50` | LoRa 协议解析后的完整业务帧                                                |
-| `lora_frame_parser_t`     | `Protocol/lora_frame.h:61` | LoRa 逐字节解析状态机                                                      |
+| `app_sensor_data_t`       | `stm32f103c8t6_projet/App/app_types.h:24`       | 传感器数据快照，包含温度、湿度、土壤湿度、光照、eCO2、TVOC、有效位和时间戳 |
+| `app_control_threshold_t` | `stm32f103c8t6_projet/App/app_types.h:36`       | 控制阈值，包含土壤干燥阈值、温度上限、光照下限                             |
+| `app_actuator_state_t`    | `stm32f103c8t6_projet/App/app_types.h:43`       | 软件认为的执行器状态，便于显示和上报                                       |
+| `app_system_state_t`      | `stm32f103c8t6_projet/App/app_types.h:50`       | 应用层统一状态模型                                                         |
+| `app_display_context_t`   | `stm32f103c8t6_projet/App/app_display.c:105`    | LCD UI 页面、选中项、编辑模式、按键状态和显示缓存                          |
+| `lora_frame_t`            | `stm32f103c8t6_projet/Protocol/lora_frame.h:50` | LoRa 协议解析后的完整业务帧                                                |
+| `lora_frame_parser_t`     | `stm32f103c8t6_projet/Protocol/lora_frame.h:61` | LoRa 逐字节解析状态机                                                      |
 
 传感器有效位定义：
 
@@ -122,7 +122,7 @@ flowchart TD
 - `APP_SENSOR_VALID_ECO2`：eCO2 有效
 - `APP_SENSOR_VALID_TVOC`：TVOC 有效
 
-定义位置：`App/app_types.h:11`
+定义位置：`stm32f103c8t6_projet/App/app_types.h:11`
 
 业务意义：显示和上报不仅给出数值，还能说明这个数值是否可信。传感器读取失败时清除对应有效位，并累加 `error_count`。
 
@@ -140,12 +140,12 @@ flowchart TD
 
 | 功能              | 代码位置                                           |
 | ----------------- | -------------------------------------------------- |
-| FreeRTOS 任务创建 | `Core/Src/freertos.c:96` `MX_FREERTOS_Init()`  |
-| DisplayTask 转发  | `Core/Src/freertos.c:147` `StartDisplayTask()` |
-| SensorTask 转发   | `Core/Src/freertos.c:161` `StartSensorTask()`  |
-| ControlTask 转发  | `Core/Src/freertos.c:175` `StartControlTask()` |
-| LoraTask 转发     | `Core/Src/freertos.c:189` `StartLoraTask()`    |
-| 应用任务声明      | `App/app_tasks.h`                                |
+| FreeRTOS 任务创建 | `stm32f103c8t6_projet/Core/Src/freertos.c:96` `MX_FREERTOS_Init()`  |
+| DisplayTask 转发  | `stm32f103c8t6_projet/Core/Src/freertos.c:147` `StartDisplayTask()` |
+| SensorTask 转发   | `stm32f103c8t6_projet/Core/Src/freertos.c:161` `StartSensorTask()`  |
+| ControlTask 转发  | `stm32f103c8t6_projet/Core/Src/freertos.c:175` `StartControlTask()` |
+| LoraTask 转发     | `stm32f103c8t6_projet/Core/Src/freertos.c:189` `StartLoraTask()`    |
+| 应用任务声明      | `stm32f103c8t6_projet/App/app_tasks.h`                                |
 
 ### 7.2 DHT11 空气温湿度采集
 
@@ -161,11 +161,11 @@ flowchart TD
 
 | 功能            | 代码位置                                              |
 | --------------- | ----------------------------------------------------- |
-| DHT11 引脚定义  | `Core/Inc/main.h:92`                                |
-| DHT11 初始化    | `Drivers_User/dht11.c:128` `dht11_init()`         |
-| DHT11 读取      | `Drivers_User/dht11.c:139` `dht11_read()`         |
-| 应用层更新      | `App/app_sensor.c:23` `app_sensor_update_dht11()` |
-| SensorTask 调用 | `App/app_sensor.c:169` `app_sensor_task()`        |
+| DHT11 引脚定义  | `stm32f103c8t6_projet/Core/Inc/main.h:92`                                |
+| DHT11 初始化    | `stm32f103c8t6_projet/Drivers_User/dht11.c:128` `dht11_init()`         |
+| DHT11 读取      | `stm32f103c8t6_projet/Drivers_User/dht11.c:139` `dht11_read()`         |
+| 应用层更新      | `stm32f103c8t6_projet/App/app_sensor.c:23` `app_sensor_update_dht11()` |
+| SensorTask 调用 | `stm32f103c8t6_projet/App/app_sensor.c:169` `app_sensor_task()`        |
 
 设计要点：
 
@@ -185,11 +185,11 @@ flowchart TD
 
 | 功能           | 代码位置                                                   |
 | -------------- | ---------------------------------------------------------- |
-| ADC 初始化     | `Core/Src/adc.c`, `BSP/bsp_adc.c:7` `bsp_adc_init()` |
-| ADC 单次读取   | `BSP/bsp_adc.c:20` `bsp_adc_read_raw()`                |
-| ADC 平均读取   | `BSP/bsp_adc.c:49` `bsp_adc_read_average()`            |
-| 原始值转百分比 | `App/app_sensor.c:48` `app_soil_raw_to_percent()`      |
-| 应用层更新     | `App/app_sensor.c:68` `app_sensor_update_soil()`       |
+| ADC 初始化     | `stm32f103c8t6_projet/Core/Src/adc.c`, `stm32f103c8t6_projet/BSP/bsp_adc.c:7` `bsp_adc_init()` |
+| ADC 单次读取   | `stm32f103c8t6_projet/BSP/bsp_adc.c:20` `bsp_adc_read_raw()`                |
+| ADC 平均读取   | `stm32f103c8t6_projet/BSP/bsp_adc.c:49` `bsp_adc_read_average()`            |
+| 原始值转百分比 | `stm32f103c8t6_projet/App/app_sensor.c:48` `app_soil_raw_to_percent()`      |
+| 应用层更新     | `stm32f103c8t6_projet/App/app_sensor.c:68` `app_sensor_update_soil()`       |
 
 设计要点：
 
@@ -208,12 +208,12 @@ flowchart TD
 
 | 功能              | 代码位置                                                 |
 | ----------------- | -------------------------------------------------------- |
-| BH1750 引脚定义   | `Core/Inc/main.h:106`                                  |
-| 软件 I2C 总线枚举 | `BSP/bsp_soft_i2c.h:15`                                |
-| 软件 I2C 读写     | `BSP/bsp_soft_i2c.c:249` `bsp_soft_i2c_write_read()` |
-| BH1750 初始化     | `Drivers_User/bh1750.c:27` `bh1750_init()`           |
-| BH1750 读 lux     | `Drivers_User/bh1750.c:43` `bh1750_read_lux()`       |
-| 应用层更新        | `App/app_sensor.c:87` `app_sensor_update_bh1750()`    |
+| BH1750 引脚定义   | `stm32f103c8t6_projet/Core/Inc/main.h:106`                                  |
+| 软件 I2C 总线枚举 | `stm32f103c8t6_projet/BSP/bsp_soft_i2c.h:15`                                |
+| 软件 I2C 读写     | `stm32f103c8t6_projet/BSP/bsp_soft_i2c.c:249` `bsp_soft_i2c_write_read()` |
+| BH1750 初始化     | `stm32f103c8t6_projet/Drivers_User/bh1750.c:27` `bh1750_init()`           |
+| BH1750 读 lux     | `stm32f103c8t6_projet/Drivers_User/bh1750.c:43` `bh1750_read_lux()`       |
+| 应用层更新        | `stm32f103c8t6_projet/App/app_sensor.c:87` `app_sensor_update_bh1750()`    |
 
 设计要点：
 
@@ -233,13 +233,13 @@ flowchart TD
 
 | 功能             | 代码位置                                                      |
 | ---------------- | ------------------------------------------------------------- |
-| CCS811 引脚定义  | `Core/Inc/main.h:100`                                       |
-| WAKE 控制        | `BSP/bsp_gpio.c:75` `bsp_gpio_ccs811_wake()`              |
-| CCS811 初始化    | `Drivers_User/ccs811.c:144` `ccs811_init()`               |
-| CCS811 读取      | `Drivers_User/ccs811.c:211` `ccs811_read_data()`          |
-| CCS811 诊断      | `Drivers_User/ccs811.c:253` `ccs811_get_diag()`           |
-| 应用层更新与重试 | `App/app_sensor.c:106` `app_sensor_update_ccs811()`        |
-| 诊断映射开关     | `App/app_sensor.c:15` `APP_SENSOR_CCS811_LORA_DIAG_ENABLE` |
+| CCS811 引脚定义  | `stm32f103c8t6_projet/Core/Inc/main.h:100`                                       |
+| WAKE 控制        | `stm32f103c8t6_projet/BSP/bsp_gpio.c:75` `bsp_gpio_ccs811_wake()`              |
+| CCS811 初始化    | `stm32f103c8t6_projet/Drivers_User/ccs811.c:144` `ccs811_init()`               |
+| CCS811 读取      | `stm32f103c8t6_projet/Drivers_User/ccs811.c:211` `ccs811_read_data()`          |
+| CCS811 诊断      | `stm32f103c8t6_projet/Drivers_User/ccs811.c:253` `ccs811_get_diag()`           |
+| 应用层更新与重试 | `stm32f103c8t6_projet/App/app_sensor.c:106` `app_sensor_update_ccs811()`        |
+| 诊断映射开关     | `stm32f103c8t6_projet/App/app_sensor.c:15` `APP_SENSOR_CCS811_LORA_DIAG_ENABLE` |
 
 设计要点：
 
@@ -260,21 +260,21 @@ flowchart TD
 
 | 功能         | 代码位置                                             |
 | ------------ | ---------------------------------------------------- |
-| 输出通道枚举 | `BSP/bsp_gpio.h:15`                                |
-| 输出引脚映射 | `BSP/bsp_gpio.c:20`                                |
-| 安全输出状态 | `BSP/bsp_gpio.c:39` `bsp_gpio_init_safe_state()` |
-| 输出写入     | `BSP/bsp_gpio.c:47` `bsp_gpio_output_write()`    |
-| 控制任务     | `App/app_control.c:11` `app_control_task()`       |
-| 回差配置     | `App/app_control.c:7`                              |
+| 输出通道枚举 | `stm32f103c8t6_projet/BSP/bsp_gpio.h:15`                                |
+| 输出引脚映射 | `stm32f103c8t6_projet/BSP/bsp_gpio.c:20`                                |
+| 安全输出状态 | `stm32f103c8t6_projet/BSP/bsp_gpio.c:39` `bsp_gpio_init_safe_state()` |
+| 输出写入     | `stm32f103c8t6_projet/BSP/bsp_gpio.c:47` `bsp_gpio_output_write()`    |
+| 控制任务     | `stm32f103c8t6_projet/App/app_control.c:11` `app_control_task()`       |
+| 回差配置     | `stm32f103c8t6_projet/App/app_control.c:7`                              |
 
 执行器引脚：
 
 | 执行器 | 引脚 | 代码位置               |
 | ------ | ---- | ---------------------- |
-| 蜂鸣器 | PB12 | `Core/Inc/main.h:84` |
-| 风扇   | PB13 | `Core/Inc/main.h:86` |
-| 水泵   | PB14 | `Core/Inc/main.h:88` |
-| 补光灯 | PB1  | `Core/Inc/main.h:78` |
+| 蜂鸣器 | PB12 | `stm32f103c8t6_projet/Core/Inc/main.h:84` |
+| 风扇   | PB13 | `stm32f103c8t6_projet/Core/Inc/main.h:86` |
+| 水泵   | PB14 | `stm32f103c8t6_projet/Core/Inc/main.h:88` |
+| 补光灯 | PB1  | `stm32f103c8t6_projet/Core/Inc/main.h:78` |
 
 设计要点：
 
@@ -294,13 +294,13 @@ flowchart TD
 
 | 功能                | 代码位置                                                     |
 | ------------------- | ------------------------------------------------------------ |
-| ST7735 初始化       | `Drivers_User/st7735.c:181` `st7735_init()`              |
-| ST7735 字符绘制     | `Drivers_User/st7735.c:292` `st7735_draw_string()`       |
-| ST7735 数字绘制     | `Drivers_User/st7735.c:315` `st7735_draw_u32()`          |
-| LCD BSP 写命令/数据 | `BSP/bsp_lcd.c:62`, `BSP/bsp_lcd.c:68`                   |
-| 状态页骨架          | `App/app_display.c:187` `app_display_draw_status_page()` |
-| 状态页局部刷新      | `App/app_display.c:255` `app_display_update_status_page()` |
-| 显示任务主循环      | `App/app_display.c:776` `app_display_task()`             |
+| ST7735 初始化       | `stm32f103c8t6_projet/Drivers_User/st7735.c:181` `st7735_init()`              |
+| ST7735 字符绘制     | `stm32f103c8t6_projet/Drivers_User/st7735.c:292` `st7735_draw_string()`       |
+| ST7735 数字绘制     | `stm32f103c8t6_projet/Drivers_User/st7735.c:315` `st7735_draw_u32()`          |
+| LCD BSP 写命令/数据 | `stm32f103c8t6_projet/BSP/bsp_lcd.c:62`, `stm32f103c8t6_projet/BSP/bsp_lcd.c:68`                   |
+| 状态页骨架          | `stm32f103c8t6_projet/App/app_display.c:187` `app_display_draw_status_page()` |
+| 状态页局部刷新      | `stm32f103c8t6_projet/App/app_display.c:255` `app_display_update_status_page()` |
+| 显示任务主循环      | `stm32f103c8t6_projet/App/app_display.c:776` `app_display_task()`             |
 
 设计要点：
 
@@ -327,41 +327,41 @@ flowchart TD
 
 | 功能           | 代码位置                                                         |
 | -------------- | ---------------------------------------------------------------- |
-| 按键通道枚举   | `BSP/bsp_gpio.h:27`                                            |
-| 按键引脚映射   | `BSP/bsp_gpio.c:28`                                            |
-| 按键读取       | `BSP/bsp_gpio.c:62` `bsp_gpio_key_is_pressed()`              |
-| UI 上下文      | `App/app_display.c:105` `app_display_context_t`              |
-| 阈值页骨架     | `App/app_display.c:385` `app_display_draw_threshold_page()`  |
-| 阈值行绘制     | `App/app_display.c:395` `app_display_draw_threshold_row()`   |
-| 阈值页刷新     | `App/app_display.c:444` `app_display_update_threshold_page()` |
-| 按键扫描与长按 | `App/app_display.c:483` `app_key_scan_one()`                 |
-| 按键事件分发   | `App/app_display.c:724` `app_display_handle_key_events()`    |
-| 保存阈值       | `App/app_display.c:673` `app_display_save_threshold()`       |
-| 取消编辑       | `App/app_display.c:694` `app_display_cancel_threshold_edit()` |
+| 按键通道枚举   | `stm32f103c8t6_projet/BSP/bsp_gpio.h:27`                                            |
+| 按键引脚映射   | `stm32f103c8t6_projet/BSP/bsp_gpio.c:28`                                            |
+| 按键读取       | `stm32f103c8t6_projet/BSP/bsp_gpio.c:62` `bsp_gpio_key_is_pressed()`              |
+| UI 上下文      | `stm32f103c8t6_projet/App/app_display.c:105` `app_display_context_t`              |
+| 阈值页骨架     | `stm32f103c8t6_projet/App/app_display.c:385` `app_display_draw_threshold_page()`  |
+| 阈值行绘制     | `stm32f103c8t6_projet/App/app_display.c:395` `app_display_draw_threshold_row()`   |
+| 阈值页刷新     | `stm32f103c8t6_projet/App/app_display.c:444` `app_display_update_threshold_page()` |
+| 按键扫描与长按 | `stm32f103c8t6_projet/App/app_display.c:483` `app_key_scan_one()`                 |
+| 按键事件分发   | `stm32f103c8t6_projet/App/app_display.c:724` `app_display_handle_key_events()`    |
+| 保存阈值       | `stm32f103c8t6_projet/App/app_display.c:673` `app_display_save_threshold()`       |
+| 取消编辑       | `stm32f103c8t6_projet/App/app_display.c:694` `app_display_cancel_threshold_edit()` |
 
 按键引脚：
 
 | 按键 | 引脚 | 代码位置               |
 | ---- | ---- | ---------------------- |
-| KEY1 | PA8  | `Core/Inc/main.h:90` |
-| KEY2 | PA12 | `Core/Inc/main.h:94` |
-| KEY3 | PC14 | `Core/Inc/main.h:60` |
-| KEY4 | PC15 | `Core/Inc/main.h:62` |
-| KEY5 | PA15 | `Core/Inc/main.h:96` |
+| KEY1 | PA8  | `stm32f103c8t6_projet/Core/Inc/main.h:90` |
+| KEY2 | PA12 | `stm32f103c8t6_projet/Core/Inc/main.h:94` |
+| KEY3 | PC14 | `stm32f103c8t6_projet/Core/Inc/main.h:60` |
+| KEY4 | PC15 | `stm32f103c8t6_projet/Core/Inc/main.h:62` |
+| KEY5 | PA15 | `stm32f103c8t6_projet/Core/Inc/main.h:96` |
 
 阈值范围与步进：
 
 | 阈值         | 范围        | 单次步进 | 代码位置               |
 | ------------ | ----------- | -------- | ---------------------- |
-| 土壤湿度阈值 | 0~100%      | 1%       | `App/app_display.c:30` |
-| 温度阈值     | 0~80C       | 1C       | `App/app_display.c:31` |
-| 光照阈值     | 0~20000 lux | 5 lux    | `App/app_display.c:32` |
+| 土壤湿度阈值 | 0~100%      | 1%       | `stm32f103c8t6_projet/App/app_display.c:30` |
+| 温度阈值     | 0~80C       | 1C       | `stm32f103c8t6_projet/App/app_display.c:31` |
+| 光照阈值     | 0~20000 lux | 5 lux    | `stm32f103c8t6_projet/App/app_display.c:32` |
 
 长按策略：
 
-- 扫描周期：50ms，`App/app_display.c:10`
-- 长按启动：约 600ms，`App/app_display.c:13`
-- 连发间隔：约 150ms，`App/app_display.c:14`
+- 扫描周期：50ms，`stm32f103c8t6_projet/App/app_display.c:10`
+- 长按启动：约 600ms，`stm32f103c8t6_projet/App/app_display.c:13`
+- 连发间隔：约 150ms，`stm32f103c8t6_projet/App/app_display.c:14`
 
 设计要点：
 
@@ -383,19 +383,19 @@ flowchart TD
 
 | 功能              | 代码位置                                                            |
 | ----------------- | ------------------------------------------------------------------- |
-| LoRa 引脚定义     | `Core/Inc/main.h:64`                                              |
-| USART2/DMA 初始化 | `Core/Src/usart.c`, `Core/Src/dma.c`                            |
-| LoRa BSP 初始化   | `BSP/bsp_lora.c:37` `bsp_lora_init()`                           |
-| LoRa 发送         | `BSP/bsp_lora.c:65` `bsp_lora_send()`                           |
-| LoRa 读取         | `BSP/bsp_lora.c:78` `bsp_lora_read()`                           |
-| 协议类型定义      | `Protocol/lora_frame.h:30`                                        |
-| 逐字节解析        | `Protocol/lora_frame.c:61` `lora_frame_parse_byte()`            |
-| 帧编码            | `Protocol/lora_frame.c:143` `lora_frame_encode()`               |
-| 上报 payload 打包 | `App/app_lora.c:105` `app_lora_build_sensor_report_payload()` |
-| 发送状态上报      | `App/app_lora.c:138` `app_lora_send_sensor_report()`          |
-| 处理阈值下发      | `App/app_lora.c:168` `app_lora_handle_threshold_frame()`      |
-| LoRa 帧分发       | `App/app_lora.c:197` `app_lora_dispatch_frame()`              |
-| LoRa 任务主循环   | `App/app_lora.c:225` `app_lora_task()`                        |
+| LoRa 引脚定义     | `stm32f103c8t6_projet/Core/Inc/main.h:64`                                              |
+| USART2/DMA 初始化 | `stm32f103c8t6_projet/Core/Src/usart.c`, `stm32f103c8t6_projet/Core/Src/dma.c`                            |
+| LoRa BSP 初始化   | `stm32f103c8t6_projet/BSP/bsp_lora.c:37` `bsp_lora_init()`                           |
+| LoRa 发送         | `stm32f103c8t6_projet/BSP/bsp_lora.c:65` `bsp_lora_send()`                           |
+| LoRa 读取         | `stm32f103c8t6_projet/BSP/bsp_lora.c:78` `bsp_lora_read()`                           |
+| 协议类型定义      | `stm32f103c8t6_projet/Protocol/lora_frame.h:30`                                        |
+| 逐字节解析        | `stm32f103c8t6_projet/Protocol/lora_frame.c:61` `lora_frame_parse_byte()`            |
+| 帧编码            | `stm32f103c8t6_projet/Protocol/lora_frame.c:143` `lora_frame_encode()`               |
+| 上报 payload 打包 | `stm32f103c8t6_projet/App/app_lora.c:105` `app_lora_build_sensor_report_payload()` |
+| 发送状态上报      | `stm32f103c8t6_projet/App/app_lora.c:138` `app_lora_send_sensor_report()`          |
+| 处理阈值下发      | `stm32f103c8t6_projet/App/app_lora.c:168` `app_lora_handle_threshold_frame()`      |
+| LoRa 帧分发       | `stm32f103c8t6_projet/App/app_lora.c:197` `app_lora_dispatch_frame()`              |
+| LoRa 任务主循环   | `stm32f103c8t6_projet/App/app_lora.c:225` `app_lora_task()`                        |
 
 协议帧格式：
 
@@ -467,14 +467,14 @@ soil_pct, temp_c, light_lux_h, light_lux_l
 
 | 功能              | 代码位置                                                       |
 | ----------------- | -------------------------------------------------------------- |
-| UART1 短文本输出  | `App/app_context.c:19` `app_debug_write()`                 |
-| 输出整数          | `App/app_context.c:36` `app_debug_write_u32()`             |
-| 输出十六进制      | `App/app_context.c:49` `app_debug_write_hex8()`            |
-| 阶段日志          | `App/app_context.c:60` `app_debug_stage()`                 |
-| 初始化结果日志    | `App/app_context.c:66` `app_debug_init_status()`           |
-| LoRa RX 日志      | `App/app_lora.c:25` `app_lora_debug_rx_frame()`            |
-| LoRa 阈值更新日志 | `App/app_lora.c:55` `app_lora_debug_threshold_updated()`   |
-| UI 阈值保存日志   | `App/app_display.c:124` `app_display_debug_threshold_saved()` |
+| UART1 短文本输出  | `stm32f103c8t6_projet/App/app_context.c:19` `app_debug_write()`                 |
+| 输出整数          | `stm32f103c8t6_projet/App/app_context.c:36` `app_debug_write_u32()`             |
+| 输出十六进制      | `stm32f103c8t6_projet/App/app_context.c:49` `app_debug_write_hex8()`            |
+| 阶段日志          | `stm32f103c8t6_projet/App/app_context.c:60` `app_debug_stage()`                 |
+| 初始化结果日志    | `stm32f103c8t6_projet/App/app_context.c:66` `app_debug_init_status()`           |
+| LoRa RX 日志      | `stm32f103c8t6_projet/App/app_lora.c:25` `app_lora_debug_rx_frame()`            |
+| LoRa 阈值更新日志 | `stm32f103c8t6_projet/App/app_lora.c:55` `app_lora_debug_threshold_updated()`   |
+| UI 阈值保存日志   | `stm32f103c8t6_projet/App/app_display.c:124` `app_display_debug_threshold_saved()` |
 
 设计要点：
 
@@ -483,7 +483,7 @@ soil_pct, temp_c, light_lux_h, light_lux_l
 
 ## 8. 错误处理策略
 
-统一错误码定义在 `App/app_error.h`：
+统一错误码定义在 `stm32f103c8t6_projet/App/app_error.h`：
 
 | 错误码                        | 含义          |
 | ----------------------------- | ------------- |
@@ -507,11 +507,11 @@ soil_pct, temp_c, light_lux_h, light_lux_l
 
 | 功能                 | 代码位置                                             |
 | -------------------- | ---------------------------------------------------- |
-| 错误码定义           | `App/app_error.h`                                  |
-| 阈值合法性检查       | `App/app_context.c:119` `app_threshold_is_valid()` |
-| 传感器错误处理       | `App/app_sensor.c:23`, `68`, `87`, `106`           |
-| LoRa 下发错误处理    | `App/app_lora.c:168`                               |
-| 控制任务无效数据保护 | `App/app_control.c:11`                             |
+| 错误码定义           | `stm32f103c8t6_projet/App/app_error.h`                                  |
+| 阈值合法性检查       | `stm32f103c8t6_projet/App/app_context.c:119` `app_threshold_is_valid()` |
+| 传感器错误处理       | `stm32f103c8t6_projet/App/app_sensor.c:23`, `68`, `87`, `106`           |
+| LoRa 下发错误处理    | `stm32f103c8t6_projet/App/app_lora.c:168`                               |
+| 控制任务无效数据保护 | `stm32f103c8t6_projet/App/app_control.c:11`                             |
 
 ## 9. 引脚表
 
@@ -543,32 +543,32 @@ soil_pct, temp_c, light_lux_h, light_lux_l
 | 风扇   | OUT  | PB13     | 高电平有效            |
 | 水泵   | OUT  | PB14     | 高电平有效            |
 
-引脚定义位置：`Core/Inc/main.h:60`
+引脚定义位置：`stm32f103c8t6_projet/Core/Inc/main.h:60`
 
 ## 10. CMake 集成说明
 
-业务源文件集中加入顶层 `CMakeLists.txt`：
+业务源文件集中加入顶层 `stm32f103c8t6_projet/CMakeLists.txt`：
 
 ```text
-App/app_context.c
-App/app_control.c
-App/app_display.c
-App/app_lora.c
-App/app_sensor.c
-BSP/bsp_adc.c
-BSP/bsp_lcd.c
-BSP/bsp_lora.c
-BSP/bsp_gpio.c
-BSP/bsp_soft_i2c.c
-BSP/bsp_time.c
-Drivers_User/bh1750.c
-Drivers_User/ccs811.c
-Drivers_User/dht11.c
-Drivers_User/st7735.c
-Protocol/lora_frame.c
+stm32f103c8t6_projet/App/app_context.c
+stm32f103c8t6_projet/App/app_control.c
+stm32f103c8t6_projet/App/app_display.c
+stm32f103c8t6_projet/App/app_lora.c
+stm32f103c8t6_projet/App/app_sensor.c
+stm32f103c8t6_projet/BSP/bsp_adc.c
+stm32f103c8t6_projet/BSP/bsp_lcd.c
+stm32f103c8t6_projet/BSP/bsp_lora.c
+stm32f103c8t6_projet/BSP/bsp_gpio.c
+stm32f103c8t6_projet/BSP/bsp_soft_i2c.c
+stm32f103c8t6_projet/BSP/bsp_time.c
+stm32f103c8t6_projet/Drivers_User/bh1750.c
+stm32f103c8t6_projet/Drivers_User/ccs811.c
+stm32f103c8t6_projet/Drivers_User/dht11.c
+stm32f103c8t6_projet/Drivers_User/st7735.c
+stm32f103c8t6_projet/Protocol/lora_frame.c
 ```
 
-代码位置：`CMakeLists.txt:46`
+代码位置：`stm32f103c8t6_projet/CMakeLists.txt:46`
 
 头文件目录：
 
@@ -579,7 +579,7 @@ Drivers_User
 Protocol
 ```
 
-代码位置：`CMakeLists.txt:50`
+代码位置：`stm32f103c8t6_projet/CMakeLists.txt:50`
 
 设计要点：
 
